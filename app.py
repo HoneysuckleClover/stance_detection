@@ -1,8 +1,9 @@
 # =====================================================================
 # Dashboard Deteksi Stance: Pemanfaatan AI dalam Pembelajaran
-# Jalankan:  streamlit run app.py
+# Jalankan lokal: streamlit run app.py
 # =====================================================================
 import html
+import os
 import re
 import unicodedata
 from pathlib import Path
@@ -13,12 +14,19 @@ import pandas as pd
 import streamlit as st
 import torch
 from transformers import AutoTokenizer, BertForSequenceClassification
+from huggingface_hub import snapshot_download
 
 # ---------------------------- Pengaturan ----------------------------
 TARGET = "Pemanfaatan Artificial Intelligence dalam Pembelajaran"
 KELAS = ["Pro", "Kontra", "Netral"]
 MAKS_PANJANG = 128
-FOLDER_MODEL = Path(__file__).parent / "model_mbert_stance"
+
+# Jika dijalankan lokal dan folder model_mbert_stance ada, pakai lokal.
+# Jika tidak ada (misal di Streamlit Cloud), unduh dari Hugging Face Hub.
+FOLDER_LOKAL = Path(__file__).parent / "model_mbert_stance"
+REPO_HF = "kyyaa/stance-mbert-model"
+FOLDER_MODEL = str(FOLDER_LOKAL) if FOLDER_LOKAL.exists() else REPO_HF
+
 FOLDER_DATA = Path(__file__).parent / "data_hasil"
 
 WARNA = {"Pro": "#2e7d32", "Kontra": "#c62828", "Netral": "#546e7a"}
@@ -44,7 +52,6 @@ st.set_page_config(
 # ---------------------------- CSS ----------------------------
 st.markdown("""
 <style>
-    /* Hilangkan header Streamlit & atur padding atas */
     header[data-testid="stHeader"] { display: none !important; }
     .block-container {
         padding-top: 1.2rem !important;
@@ -56,7 +63,6 @@ st.markdown("""
     }
     .stApp { background: #eef1f6; }
 
-    /* ---- Header bar ---- */
     .dash-header {
         background: linear-gradient(90deg, #0b3b8c 0%, #1456b8 100%);
         border-radius: 10px;
@@ -74,7 +80,6 @@ st.markdown("""
     }
     .dash-header .sub { font-size: 0.8rem; color: #b6cdf5; margin-top: 4px; }
 
-    /* ---- Sidebar modern ---- */
     section[data-testid="stSidebar"] {
         background: #0f172a !important;
         border-right: none !important;
@@ -118,13 +123,11 @@ st.markdown("""
         border: 1px solid #334155 !important;
     }
 
-    /* ---- Jarak antar kolom kartu & panel ---- */
     div[data-testid="column"] {
         padding-left: 8px !important;
         padding-right: 8px !important;
     }
 
-    /* ---- Kartu statistik ---- */
     .stat-card {
         border-radius: 12px;
         padding: 16px 18px;
@@ -153,7 +156,6 @@ st.markdown("""
         opacity: 0.8;
     }
 
-    /* ---- Panel ---- */
     .panel {
         background: #ffffff;
         border-radius: 10px;
@@ -168,7 +170,6 @@ st.markdown("""
         margin-bottom: 10px;
     }
 
-    /* ---- Tab ---- */
     .stTabs [data-baseweb="tab-list"] {
         gap: 4px;
         background: transparent;
@@ -190,7 +191,6 @@ st.markdown("""
         border-bottom: 2px solid #1456b8 !important;
     }
 
-    /* ---- Tombol ---- */
     .stButton > button[kind="primary"] {
         background: #1456b8;
         border: none;
@@ -243,6 +243,9 @@ def bersihkan_teks(teks):
 
 @st.cache_resource(show_spinner="Memuat model mBERT...")
 def muat_model(folder: str):
+    # Jika folder berupa nama repo HF (tidak ada di disk), unduh ke cache lokal
+    if not Path(folder).exists():
+        folder = snapshot_download(repo_id=folder, max_workers=1)
     tokenizer = AutoTokenizer.from_pretrained(folder)
     model = BertForSequenceClassification.from_pretrained(folder)
     model.eval()
@@ -386,7 +389,6 @@ if halaman.startswith("1"):
     netral = int((data["label_final"] == "Netral").sum())
     pk_manual = int(data.loc[data["sumber_label"] == "Manual", "label_final"].isin(["Pro", "Kontra"]).sum())
 
-    # ---------- Baris kartu statistik (6 kartu ringkas, berjarak) ----------
     baris = st.columns(6)
     kartu_data = [
         ("Total Komentar", f"{n:,}", "Relevant", WARNA_KARTU["ungu"]),
@@ -615,17 +617,13 @@ if halaman.startswith("1"):
 # =====================================================================
 else:
     st.subheader("Uji data baru")
-    folder = st.sidebar.text_input("Folder model", value=str(FOLDER_MODEL))
+    folder = st.sidebar.text_input("Folder / repo model", value=FOLDER_MODEL)
     st.info(
         "Model dilatih dengan label otomatis (weak label) dan label manual. "
         "Hasil adalah dugaan model, bukan kebenaran mutlak."
     )
-    if not Path(folder).exists():
-        st.error(
-            f"Folder model tidak ditemukan: `{folder}`. Letakkan folder `model_mbert_stance` "
-            "di sebelah `app.py`, atau isi lokasinya di sidebar."
-        )
-        st.stop()
+    # Tidak mengecek Path(folder).exists() di sini, karena folder bisa berupa
+    # repo id Hugging Face (misal "kyyaa/stance-mbert-model") yang diunduh saat runtime.
     try:
         tokenizer, model, KLS = muat_model(folder)
     except Exception as e:
@@ -675,7 +673,7 @@ else:
                     )
                 with baris[2]:
                     st.markdown(
-                                                kartu("Probabilitas tertinggi", f"{keyakinan:.1f}%",
+                        kartu("Probabilitas tertinggi", f"{keyakinan:.1f}%",
                               "softmax output", WARNA_KARTU["teal"]),
                         unsafe_allow_html=True
                     )

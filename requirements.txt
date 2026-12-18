@@ -6,3 +6,4 @@ pandas
 numpy
 matplotlib
 scikit-learn
+huggingface-hub<1.22
