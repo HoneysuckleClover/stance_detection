@@ -25,7 +25,8 @@ MAKS_PANJANG = 128
 # Jika tidak ada (misal di Streamlit Cloud), unduh dari Hugging Face Hub.
 FOLDER_LOKAL = Path(__file__).parent / "model_mbert_stance"
 REPO_HF = "kyyaa/stance-mbert-model"
-FOLDER_MODEL = str(FOLDER_LOKAL) if FOLDER_LOKAL.exists() else REPO_HF
+ADA_BOBOT = (FOLDER_LOKAL / "model.safetensors").exists() or (FOLDER_LOKAL / "pytorch_model.bin").exists()
+FOLDER_MODEL = str(FOLDER_LOKAL) if ADA_BOBOT else REPO_HF
 
 FOLDER_DATA = Path(__file__).parent / "data_hasil"
 
