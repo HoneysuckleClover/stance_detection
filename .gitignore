@@ -1,0 +1,4 @@
+﻿.venv/
+__pycache__/
+*.pyc
+model_mbert_stance/model.safetensors

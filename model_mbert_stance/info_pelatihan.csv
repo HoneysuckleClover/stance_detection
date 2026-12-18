@@ -1,0 +1,9 @@
+model_dasar,bert-base-multilingual-cased
+target,Pemanfaatan Artificial Intelligence dalam Pembelajaran
+konfigurasi_terpilih,B_manual_plus_otomatis
+epoch_terbaik,4
+val_macro_f1,0.4239742844220456
+maks_panjang,128
+batch,16
+laju_belajar,2e-05
+seed,42
