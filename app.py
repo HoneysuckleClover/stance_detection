@@ -60,13 +60,41 @@ st.markdown("""
     html, body, [class*="css"] {
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     }
-    .stApp { background: #eef1f6; }
+    .stApp {
+        background: linear-gradient(180deg, #f4f7fc 0%, #edf2f8 100%);
+        color: #172033;
+    }
+    [data-testid="stMainBlockContainer"] {
+        padding-left: clamp(1rem, 3vw, 2.5rem);
+        padding-right: clamp(1rem, 3vw, 2.5rem);
+    }
+    button, input, textarea, [data-baseweb="select"] {
+        border-radius: 10px !important;
+    }
+    div[data-testid="stRadio"] > label {
+        font-weight: 700;
+        color: #334155;
+    }
+    div[role="radiogroup"] {
+        gap: 8px;
+    }
+    div[role="radiogroup"] label {
+        background: #ffffff;
+        border: 1px solid #dbe4f0;
+        border-radius: 10px;
+        padding: 8px 14px;
+    }
+    div[role="radiogroup"] label:has(input:checked) {
+        background: #e8f0ff;
+        border-color: #2563eb;
+    }
 
     .dash-header {
         background: linear-gradient(90deg, #0b3b8c 0%, #1456b8 100%);
-        border-radius: 10px;
-        padding: 16px 24px;
-        margin-bottom: 16px;
+        border-radius: 16px;
+        padding: 22px 26px;
+        margin-bottom: 18px;
+        box-shadow: 0 8px 24px rgba(15, 55, 110, 0.13);
         color: #ffffff;
     }
     .dash-header h1 {
@@ -82,8 +110,8 @@ st.markdown("""
     section[data-testid="stSidebar"] {
         background: #0f172a !important;
         border-right: none !important;
-        min-width: 260px !important;
-        max-width: 260px !important;
+        min-width: 240px !important;
+        max-width: 300px !important;
     }
     section[data-testid="stSidebar"] * { color: #e2e8f0; }
     section[data-testid="stSidebar"] h3 {
@@ -128,8 +156,9 @@ st.markdown("""
     }
 
     .stat-card {
-        border-radius: 12px;
-        padding: 16px 18px;
+        border-radius: 15px;
+        padding: 17px 19px;
+        box-shadow: 0 5px 16px rgba(15, 23, 42, 0.08);
         color: #ffffff;
         height: 100%;
         min-height: 96px;
@@ -157,10 +186,11 @@ st.markdown("""
 
     .panel {
         background: #ffffff;
-        border-radius: 10px;
-        padding: 16px 18px;
-        border: 1px solid #dfe5ee;
-        margin-bottom: 14px;
+        border-radius: 14px;
+        padding: 18px 20px;
+        border: 1px solid #e2e8f0;
+        box-shadow: 0 4px 14px rgba(15, 23, 42, 0.045);
+        margin-bottom: 16px;
     }
     .panel .panel-title {
         font-size: 0.85rem;
@@ -215,10 +245,28 @@ st.markdown("""
     .nav-mobile-wrap { display: none; }
 
     @media (max-width: 768px) {
-        .block-container {
-            padding-left: 0.8rem !important;
-            padding-right: 0.8rem !important;
-            padding-top: 0.9rem !important;
+        .block-container, [data-testid="stMainBlockContainer"] {
+            padding-left: 0.75rem !important;
+            padding-right: 0.75rem !important;
+            padding-top: 0.75rem !important;
+        }
+        section[data-testid="stSidebar"] {
+            min-width: min(85vw, 300px) !important;
+            max-width: min(85vw, 300px) !important;
+        }
+        div[role="radiogroup"] {
+            flex-wrap: wrap !important;
+        }
+        div[role="radiogroup"] label {
+            padding: 7px 10px !important;
+            font-size: 0.78rem !important;
+        }
+        .stButton > button, .stDownloadButton > button {
+            width: 100%;
+            min-height: 42px;
+        }
+        div[data-testid="stDataFrame"] {
+            overflow-x: auto !important;
         }
         .dash-header {
             padding: 12px 14px;
@@ -289,17 +337,26 @@ def bersihkan_teks(teks):
 
 @st.cache_resource(show_spinner="Memuat model mBERT...")
 def muat_model(folder: str):
-    if not Path(folder).exists():
+    folder_path = Path(folder)
+    bobot_tersedia = (
+        (folder_path / "config.json").exists()
+        and (
+            (folder_path / "model.safetensors").exists()
+            or (folder_path / "pytorch_model.bin").exists()
+        )
+    )
+    if not bobot_tersedia:
         folder = snapshot_download(repo_id=folder, max_workers=1)
     tokenizer = AutoTokenizer.from_pretrained(folder)
     model = BertForSequenceClassification.from_pretrained(folder)
     model.eval()
     nama = [model.config.id2label[i] for i in range(model.config.num_labels)]
-    kelas = nama if set(nama) == set(KELAS) else KELAS
+    kelas_default = ["Pro", "Netral", "Kontra"]
+    kelas = nama if set(nama) == set(KELAS) else kelas_default
     return tokenizer, model, kelas
 
 
-def prediksi_probabilitas(daftar_teks, tokenizer, model, ukuran_batch=32):
+def prediksi_probabilitas(daftar_teks, tokenizer, model, ukuran_batch=16):
     daftar_teks = [str(t) for t in daftar_teks]
     hasil = []
     with torch.no_grad():
@@ -311,12 +368,15 @@ def prediksi_probabilitas(daftar_teks, tokenizer, model, ukuran_batch=32):
     return np.vstack(hasil)
 
 
-def hitung_shap(teks, tokenizer, model, max_evals):
+def hitung_shap(teks, tokenizer, model, max_evals, kelas_model):
     import shap
     masker = shap.maskers.Text(r"\W+")
-    penjelas = shap.Explainer(lambda x: prediksi_probabilitas(x, tokenizer, model),
-                              masker, output_names=KELAS)
-    return penjelas([teks], max_evals=max_evals, batch_size=32)[0]
+    penjelas = shap.Explainer(
+        lambda x: prediksi_probabilitas(x, tokenizer, model),
+        masker,
+        output_names=kelas_model,
+    )
+    return penjelas([teks], max_evals=max_evals, batch_size=16)[0]
 
 
 def sorot_html(kata, nilai):
@@ -382,42 +442,27 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# ---------------------------- Navigasi Mobile (khusus layar kecil) ----------------------------
-st.markdown("<div class='nav-mobile-wrap'>", unsafe_allow_html=True)
-halaman_mobile = st.radio(
-    "Pilih halaman",
+# ---------------------------- Navigasi utama ----------------------------
+# Hanya satu widget navigasi dipakai di semua perangkat.
+# Ini mencegah state sidebar dan navigasi mobile saling menimpa saat Streamlit rerun.
+halaman = st.radio(
+    "Navigasi halaman",
     ["1. Hasil dari data saya", "2. Uji data baru"],
     horizontal=True,
     label_visibility="collapsed",
-    key="nav_mobile",
+    key="halaman_aktif",
 )
-st.markdown("</div>", unsafe_allow_html=True)
 
-# ---------------------------- Sidebar (desktop) ----------------------------
 with st.sidebar:
-    st.markdown("### Navigasi")
-    halaman_sidebar = st.radio(
-        "Pilih halaman",
-        ["1. Hasil dari data saya", "2. Uji data baru"],
-        label_visibility="collapsed",
-        key="nav_sidebar",
-    )
-    st.markdown("---")
-    st.markdown("### Cara membaca hasil")
+    st.markdown("### Panduan")
     st.markdown(
-        "- **Pro** — mendukung AI dalam pembelajaran\n"
-        "- **Kontra** — menolak / mengkhawatirkan\n"
-        "- **Netral** — tidak bersikap atau tidak membahas target"
+        "- **Pro** — mendukung AI dalam pembelajaran\\n"
+        "- **Kontra** — menolak atau mengkhawatirkan dampak AI\\n"
+        "- **Netral** — tidak menunjukkan pandangan yang jelas"
     )
-    st.caption("Ini deteksi stance, bukan analisis sentimen.")
-
-# Sinkronisasi pilihan mobile dan sidebar
-if st.session_state.get("_last_nav") != halaman_mobile:
-    halaman = halaman_mobile
-    st.session_state["_last_nav"] = halaman_mobile
-else:
-    halaman = halaman_sidebar
-    st.session_state["_last_nav"] = halaman_sidebar
+    st.caption("Dashboard deteksi stance, bukan analisis sentimen.")
+    st.markdown("---")
+    st.caption("Model: mBERT fine-tuning")
 
 # =====================================================================
 # HALAMAN 1: HASIL DARI DATA SAYA
@@ -681,7 +726,8 @@ if halaman.startswith("1"):
 # HALAMAN 2: UJI DATA BARU
 # =====================================================================
 else:
-    st.subheader("Uji data baru")
+    st.subheader("Uji komentar baru")
+    st.caption("Masukkan komentar berbahasa Indonesia atau Inggris untuk memprediksi pandangannya terhadap pemanfaatan AI dalam pembelajaran.")
     folder = st.sidebar.text_input("Folder / repo model", value=FOLDER_MODEL)
     st.info(  
             "Model dilatih dengan label otomatis (weak label) dan label manual. "
@@ -708,8 +754,8 @@ else:
             "Komentar", value=contoh[pilih], height=120,
             placeholder="Tulis komentar dalam Bahasa Indonesia atau Inggris..."
         )
-        pakai_shap = st.checkbox("Tampilkan penjelasan SHAP (lebih lambat)", value=True)
-        max_evals = st.slider("Ketelitian SHAP", 100, 800, 300, 50) if pakai_shap else 300
+        pakai_shap = st.checkbox("Tampilkan penjelasan SHAP (proses lebih lama)", value=False)
+        max_evals = st.slider("Ketelitian SHAP", 100, 500, 200, 50) if pakai_shap else 200
         st.markdown("</div>", unsafe_allow_html=True)
 
         if st.button("Analisis", type="primary"):
@@ -770,7 +816,7 @@ else:
 
                 if pakai_shap:
                     with st.spinner("Menghitung SHAP..."):
-                        sv = hitung_shap(bersih, tokenizer, model, max_evals)
+                        sv = hitung_shap(bersih, tokenizer, model, max_evals, KLS)
                         kata = list(sv.data)
                         nilai = sv.values[:, idx]
 
@@ -824,9 +870,19 @@ else:
                 berkas.seek(0)
                 df = pd.read_csv(berkas, dtype=str, sep=None, engine="python", encoding="latin-1")
 
+            if df.empty or len(df.columns) == 0:
+                st.error("CSV tidak berisi data atau kolom yang dapat dibaca.")
+                st.stop()
+
             kolom = st.selectbox("Kolom yang berisi komentar", list(df.columns))
             st.dataframe(df.head(5), width="stretch")
-            batas = st.number_input("Maksimum baris diproses", 1, len(df), min(len(df), 500))
+            batas = st.number_input(
+                "Maksimum baris diproses",
+                min_value=1,
+                max_value=max(1, len(df)),
+                value=min(len(df), 500),
+                step=1,
+            )
 
             if st.button("Prediksi semua", type="primary"):
                 sub = df.head(int(batas)).copy()
