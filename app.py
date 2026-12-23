@@ -1,7 +1,9 @@
 # =====================================================================
-# Dashboard Deteksi Stance: Pemanfaatan AI dalam Pembelajaran
-# Jalankan lokal: streamlit run app.py
+# Professional AI Analytics Dashboard
+# Deteksi Stance Pemanfaatan AI dalam Pembelajaran menggunakan mBERT
+# Jalankan: streamlit run app.py
 # =====================================================================
+
 import html
 import os
 import re
@@ -13,310 +15,251 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 import torch
-from transformers import AutoTokenizer, BertForSequenceClassification
+from transformers import AutoTokenizer, AutoModelForSequenceClassification
 from huggingface_hub import snapshot_download
 
-# ---------------------------- Pengaturan ----------------------------
+# ---------------------------------------------------------------------
+# KONFIGURASI
+# ---------------------------------------------------------------------
 TARGET = "Pemanfaatan Artificial Intelligence dalam Pembelajaran"
-KELAS = ["Pro", "Kontra", "Netral"]
-MAKS_PANJANG = 128
+MAX_LENGTH = 128
 
+# Urutan ID keluaran model berdasarkan config.json model_mbert_stance:
+# ID 0 = Pro, ID 1 = Kontra, ID 2 = Netral.
+# Jangan mengubah urutan ini tanpa melatih ulang model.
+ID_TO_LABEL = {0: "Pro", 1: "Kontra", 2: "Netral"}
+LABEL_TO_ID = {v: k for k, v in ID_TO_LABEL.items()}
+MODEL_CLASS_ORDER = ["Pro", "Kontra", "Netral"]
+# Urutan tampilan dashboard.
+DISPLAY_ORDER = ["Pro", "Kontra", "Netral"]
+
+LABEL_COLORS = {
+    "Pro": "#16845b",
+    "Kontra": "#d0444b",
+    "Netral": "#64748b",
+}
+ACCENT = "#2457a7"
 FOLDER_LOKAL = Path(__file__).parent / "model_mbert_stance"
 REPO_HF = "kyyaa/stance-mbert-model"
-ADA_BOBOT = (FOLDER_LOKAL / "model.safetensors").exists() or (FOLDER_LOKAL / "pytorch_model.bin").exists()
-FOLDER_MODEL = str(FOLDER_LOKAL) if ADA_BOBOT else REPO_HF
-
+HAS_LOCAL_WEIGHTS = (
+    (FOLDER_LOKAL / "model.safetensors").exists()
+    or (FOLDER_LOKAL / "pytorch_model.bin").exists()
+)
+DEFAULT_MODEL = str(FOLDER_LOKAL) if HAS_LOCAL_WEIGHTS else REPO_HF
 FOLDER_DATA = Path(__file__).parent / "data_hasil"
 
-WARNA = {"Pro": "#2e7d32", "Kontra": "#c62828", "Netral": "#546e7a"}
-WARNA_KARTU = {
-    "biru": "#2563eb", "ungu": "#7c3aed", "teal": "#0d9488",
-    "hijau": "#16a34a", "pink": "#db2777", "oranye": "#ea580c",
-    "cyan": "#0891b2", "indigo": "#4f46e5",
-}
 PENJELASAN = {
-    "Pro": "Komentar cenderung **mendukung** pemanfaatan AI dalam pembelajaran.",
-    "Kontra": "Komentar cenderung **menolak atau mengkhawatirkan** dampak AI dalam pembelajaran.",
-    "Netral": "Komentar **tidak menunjukkan sikap yang jelas** terhadap target "
-              "(bertanya, seimbang, atau tidak membahas AI dalam pembelajaran).",
+    "Pro": "Komentar cenderung mendukung pemanfaatan AI dalam pembelajaran.",
+    "Kontra": "Komentar cenderung menolak atau mengkhawatirkan dampak AI dalam pembelajaran.",
+    "Netral": "Komentar tidak menunjukkan sikap yang jelas terhadap pemanfaatan AI dalam pembelajaran.",
 }
 
+DATA_FILES = [
+    "dataset_label_final.csv",
+    "dataset_split_mbert.csv",
+    "hasil_evaluasi_uji.csv",
+    "riwayat_pelatihan.csv",
+    "shap_kata_per_kelas.csv",
+]
+
 st.set_page_config(
-    page_title="Dashboard Stance AI dalam Pembelajaran",
-    page_icon="🎓",
+    page_title="Stance Analytics | AI in Education",
+    page_icon="SA",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-# ---------------------------- CSS ----------------------------
-st.markdown("""
+# ---------------------------------------------------------------------
+# DESIGN SYSTEM / CSS
+# ---------------------------------------------------------------------
+st.markdown(
+    """
 <style>
-    header[data-testid="stHeader"] { display: none !important; }
-    .block-container {
-        padding-top: 1.2rem !important;
-        padding-bottom: 2rem !important;
-        max-width: 1450px;
-    }
-    html, body, [class*="css"] {
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    }
-    .stApp {
-        background: linear-gradient(180deg, #f4f7fc 0%, #edf2f8 100%);
-        color: #172033;
-    }
-    [data-testid="stMainBlockContainer"] {
-        padding-left: clamp(1rem, 3vw, 2.5rem);
-        padding-right: clamp(1rem, 3vw, 2.5rem);
-    }
-    button, input, textarea, [data-baseweb="select"] {
-        border-radius: 10px !important;
-    }
-    div[data-testid="stRadio"] > label {
-        font-weight: 700;
-        color: #334155;
-    }
-    div[role="radiogroup"] {
-        gap: 8px;
-    }
-    div[role="radiogroup"] label {
-        background: #ffffff;
-        border: 1px solid #dbe4f0;
-        border-radius: 10px;
-        padding: 8px 14px;
-    }
-    div[role="radiogroup"] label:has(input:checked) {
-        background: #e8f0ff;
-        border-color: #2563eb;
-    }
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap');
 
-    .dash-header {
-        background: linear-gradient(90deg, #0b3b8c 0%, #1456b8 100%);
-        border-radius: 16px;
-        padding: 22px 26px;
-        margin-bottom: 18px;
-        box-shadow: 0 8px 24px rgba(15, 55, 110, 0.13);
-        color: #ffffff;
-    }
-    .dash-header h1 {
-        font-size: 1.3rem !important;
-        font-weight: 700 !important;
-        color: #ffffff !important;
-        margin: 0 !important;
-        padding: 0 !important;
-        border: none !important;
-    }
-    .dash-header .sub { font-size: 0.8rem; color: #b6cdf5; margin-top: 4px; }
-
-    section[data-testid="stSidebar"] {
-        background: #0f172a !important;
-        border-right: none !important;
-        min-width: 240px !important;
-        max-width: 300px !important;
-    }
-    section[data-testid="stSidebar"] * { color: #e2e8f0; }
-    section[data-testid="stSidebar"] h3 {
-        color: #ffffff !important;
-        font-size: 0.8rem !important;
-        text-transform: uppercase;
-        letter-spacing: 1px;
-        margin-bottom: 10px !important;
-    }
-    section[data-testid="stSidebar"] .stRadio > div { gap: 8px; }
-    section[data-testid="stSidebar"] .stRadio label {
-        background: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 8px;
-        padding: 10px 12px;
-        margin-bottom: 4px;
-        cursor: pointer;
-        transition: all 0.15s;
-    }
-    section[data-testid="stSidebar"] .stRadio label:hover {
-        border-color: #60a5fa;
-        background: #293548;
-    }
-    section[data-testid="stSidebar"] .stRadio label p {
-        font-size: 0.85rem !important;
-        font-weight: 500;
-    }
-    section[data-testid="stSidebar"] details {
-        background: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 8px;
-    }
-    section[data-testid="stSidebar"] .stTextInput input {
-        background: #1e293b !important;
-        color: #ffffff !important;
-        border: 1px solid #334155 !important;
-    }
-
-    div[data-testid="column"] {
-        padding-left: 8px !important;
-        padding-right: 8px !important;
-    }
-
-    .stat-card {
-        border-radius: 15px;
-        padding: 17px 19px;
-        box-shadow: 0 5px 16px rgba(15, 23, 42, 0.08);
-        color: #ffffff;
-        height: 100%;
-        min-height: 96px;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        margin-bottom: 4px;
-    }
-    .stat-card .label {
-        font-size: 0.74rem;
-        font-weight: 600;
-        opacity: 0.88;
-        letter-spacing: 0.3px;
-    }
-    .stat-card .value {
-        font-size: 1.6rem;
-        font-weight: 800;
-        line-height: 1.15;
-        margin: 4px 0;
-    }
-    .stat-card .sub {
-        font-size: 0.7rem;
-        opacity: 0.8;
-    }
-
-    .panel {
-        background: #ffffff;
-        border-radius: 14px;
-        padding: 18px 20px;
-        border: 1px solid #e2e8f0;
-        box-shadow: 0 4px 14px rgba(15, 23, 42, 0.045);
-        margin-bottom: 16px;
-    }
-    .panel .panel-title {
-        font-size: 0.85rem;
-        font-weight: 700;
-        color: #1e293b;
-        margin-bottom: 10px;
-    }
-
-    .stTabs [data-baseweb="tab-list"] {
-        gap: 4px;
-        background: transparent;
-        border-bottom: 2px solid #dfe5ee;
-        margin-bottom: 12px;
-    }
-    .stTabs [data-baseweb="tab"] {
-        padding: 10px 18px;
-        font-size: 0.86rem;
-        font-weight: 600;
-        color: #64748b;
-        background: transparent;
-        border-radius: 8px 8px 0 0;
-    }
-    .stTabs [data-baseweb="tab"]:hover { color: #1e293b; background: #f1f5f9; }
-    .stTabs [aria-selected="true"] {
-        color: #1456b8 !important;
-        background: #ffffff !important;
-        border-bottom: 2px solid #1456b8 !important;
-    }
-
-    .stButton > button[kind="primary"] {
-        background: #1456b8;
-        border: none;
-        border-radius: 8px;
-        font-weight: 600;
-        padding: 8px 22px;
-    }
-    .stButton > button[kind="primary"]:hover { background: #0b3b8c; }
-
-    div[data-testid="stDataFrame"] {
-        border: 1px solid #dfe5ee;
-        border-radius: 8px;
-        overflow: hidden;
-    }
-
-    .stCaption, div[data-testid="stCaptionContainer"] {
-        color: #7c8798 !important;
-        font-size: 0.78rem !important;
-    }
-    div[data-testid="stAlert"] { border-radius: 8px; font-size: 0.85rem; }
-
-    /* --- Navigasi mobile --- */
-    .nav-mobile-wrap { display: none; }
-
-    @media (max-width: 768px) {
-        .block-container, [data-testid="stMainBlockContainer"] {
-            padding-left: 0.75rem !important;
-            padding-right: 0.75rem !important;
-            padding-top: 0.75rem !important;
-        }
-        section[data-testid="stSidebar"] {
-            min-width: min(85vw, 300px) !important;
-            max-width: min(85vw, 300px) !important;
-        }
-        div[role="radiogroup"] {
-            flex-wrap: wrap !important;
-        }
-        div[role="radiogroup"] label {
-            padding: 7px 10px !important;
-            font-size: 0.78rem !important;
-        }
-        .stButton > button, .stDownloadButton > button {
-            width: 100%;
-            min-height: 42px;
-        }
-        div[data-testid="stDataFrame"] {
-            overflow-x: auto !important;
-        }
-        .dash-header {
-            padding: 12px 14px;
-            border-radius: 10px;
-        }
-        .dash-header h1 { font-size: 1.05rem !important; }
-        .dash-header .sub { font-size: 0.7rem; }
-
-        .nav-mobile-wrap { display: block; margin-bottom: 8px; }
-
-        .stat-card { min-height: 78px; padding: 12px 13px; }
-        .stat-card .value { font-size: 1.3rem; }
-        .panel { padding: 12px; }
-        .stTabs [data-baseweb="tab"] {
-            padding: 7px 10px;
-            font-size: 0.76rem;
-        }
-    }
-
-    /* Gaya radio mobile agar seperti tab garis bawah */
-    .nav-mobile-wrap div[data-testid="stRadio"] > div {
-        display: flex;
-        gap: 4px;
-        border-bottom: 2px solid #dfe5ee;
-        margin-bottom: 4px;
-    }
-    .nav-mobile-wrap div[data-testid="stRadio"] label {
-        padding: 8px 14px;
-        font-size: 0.8rem;
-        font-weight: 600;
-        color: #64748b;
-        border-radius: 8px 8px 0 0;
-        cursor: pointer;
-    }
-    .nav-mobile-wrap div[data-testid="stRadio"] label[data-checked="true"] {
-        color: #1456b8 !important;
-        border-bottom: 2px solid #1456b8 !important;
-    }
+:root {
+  --navy: #14233b;
+  --blue: #2457a7;
+  --blue-soft: #edf3fc;
+  --ink: #182538;
+  --muted: #68778b;
+  --line: #e5eaf1;
+  --surface: #ffffff;
+  --canvas: #f5f7fb;
+}
+html, body, [class*="css"] {
+  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+.stApp { background: var(--canvas); color: var(--ink); }
+[data-testid="stHeader"] { background: rgba(245,247,251,.92); }
+[data-testid="stMainBlockContainer"] {
+  max-width: 1500px;
+  padding-top: 1.7rem;
+  padding-bottom: 3rem;
+}
+.block-container { padding-left: clamp(1rem, 3vw, 2.4rem); padding-right: clamp(1rem, 3vw, 2.4rem); }
+h1, h2, h3 { color: var(--ink); letter-spacing: -.025em; }
+h1 { font-size: clamp(1.55rem, 2.4vw, 2.15rem) !important; font-weight: 800 !important; }
+h2 { font-size: 1.25rem !important; font-weight: 750 !important; }
+h3 { font-size: 1.02rem !important; font-weight: 700 !important; }
+p, label, li { color: #344256; }
+[data-testid="stSidebar"] {
+  background: #14233b;
+  border-right: 1px solid #263751;
+}
+[data-testid="stSidebar"] > div { background: #14233b; }
+[data-testid="stSidebar"] * { color: #e7edf6; }
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p { color: #bdc9d9; }
+[data-testid="stSidebar"] hr { border-color: #34445d; }
+[data-testid="stSidebar"] .stRadio > label {
+  color: #aebbd0 !important; font-size: .73rem; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .09em;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] { gap: 7px; }
+[data-testid="stSidebar"] div[role="radiogroup"] label {
+  background: transparent; border: 1px solid transparent; border-radius: 9px;
+  padding: 10px 12px; margin: 0; transition: .15s ease;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label:hover {
+  background: #20334f; border-color: #344b6c;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) {
+  background: #294b7b; border-color: #4772ad;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label p {
+  color: #f7f9fc !important; font-weight: 650; font-size: .88rem;
+}
+.brand-lockup {
+  display:flex; align-items:center; gap:11px; padding: 7px 2px 23px;
+}
+.brand-mark {
+  display:flex; align-items:center; justify-content:center; width:38px; height:38px;
+  border-radius:11px; background:#2c5a9e; color:white; font-weight:800; font-size:14px;
+}
+.brand-name { color:#fff; font-size:1rem; font-weight:800; line-height:1.2; }
+.brand-caption { color:#9fb0c8; font-size:.69rem; margin-top:3px; }
+.sidebar-section {
+  color:#8497b2; font-size:.68rem; font-weight:800; letter-spacing:.12em;
+  text-transform:uppercase; margin:12px 0 8px;
+}
+.sidebar-note {
+  background:#1c304c; border:1px solid #2b4261; border-radius:10px;
+  padding:12px; color:#c4d0e0; font-size:.76rem; line-height:1.55;
+}
+.page-heading { margin-bottom: 1.2rem; }
+.eyebrow {
+  color:var(--blue); text-transform:uppercase; letter-spacing:.12em;
+  font-size:.68rem; font-weight:800; margin-bottom:5px;
+}
+.page-subtitle { color:var(--muted); font-size:.9rem; margin-top:-8px; }
+.stat-card {
+  background:var(--surface); border:1px solid var(--line); border-radius:13px;
+  padding:16px 17px; min-height:116px; height:100%;
+  box-shadow:0 2px 8px rgba(20,35,59,.035);
+}
+.stat-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.stat-label { color:#66758a; font-size:.76rem; font-weight:650; }
+.stat-dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
+.stat-value { color:#17263c; font-size:1.7rem; font-weight:800; letter-spacing:-.04em; margin:9px 0 2px; line-height:1.1; }
+.stat-sub { color:#8793a3; font-size:.7rem; line-height:1.35; }
+.panel {
+  background:#fff; border:1px solid var(--line); border-radius:13px;
+  padding:17px 18px; margin: 0 0 15px;
+  box-shadow:0 2px 8px rgba(20,35,59,.025);
+}
+.panel-heading { color:#1b2a40; font-size:.91rem; font-weight:750; margin-bottom:3px; }
+.panel-caption { color:#8290a2; font-size:.74rem; margin-bottom:12px; }
+.result-hero {
+  border:1px solid var(--line); border-left:5px solid var(--result-color);
+  background:#fff; border-radius:13px; padding:19px 20px; margin:12px 0 16px;
+  box-shadow:0 3px 12px rgba(20,35,59,.04);
+}
+.result-label { color:var(--result-color); font-size:1.65rem; font-weight:850; margin:3px 0; }
+.result-meta { color:#718096; font-size:.78rem; }
+.prob-row { display:grid; grid-template-columns:72px 1fr 54px; gap:10px; align-items:center; margin:12px 0; font-size:.8rem; }
+.prob-track { height:9px; background:#edf1f6; border-radius:20px; overflow:hidden; }
+.prob-fill { height:100%; border-radius:20px; }
+.soft-note {
+  padding:11px 13px; background:#f1f5fb; border:1px solid #e1e9f4;
+  border-radius:9px; color:#52647c; font-size:.78rem; line-height:1.5;
+}
+div[data-testid="stDataFrame"], div[data-testid="stTable"] {
+  border:1px solid var(--line); border-radius:9px; overflow:hidden;
+}
+.stButton > button, .stDownloadButton > button {
+  border-radius:9px; min-height:42px; font-weight:700;
+}
+.stButton > button[kind="primary"] {
+  background:#2457a7; border:1px solid #2457a7; color:#fff;
+}
+.stButton > button[kind="primary"]:hover { background:#1c478b; border-color:#1c478b; }
+input, textarea, [data-baseweb="select"] > div { border-radius:8px !important; }
+[data-testid="stMetric"] {
+  background:#fff; border:1px solid var(--line); border-radius:11px; padding:12px;
+}
+[data-testid="stTabs"] [role="tablist"] { gap:5px; border-bottom:1px solid var(--line); }
+[data-testid="stTabs"] button[role="tab"] {
+  padding:10px 13px; font-size:.8rem; font-weight:650;
+}
+[data-testid="stAlert"] { border-radius:9px; }
+hr { border-color:var(--line); }
+.small-muted { color:#8290a2; font-size:.73rem; }
+@media (max-width: 768px) {
+  [data-testid="stMainBlockContainer"] { padding:1rem .75rem 2rem; }
+  .block-container { padding-left:.75rem; padding-right:.75rem; }
+  .stat-card { min-height:98px; padding:13px; }
+  .stat-value { font-size:1.4rem; }
+  .panel { padding:13px; }
+  .result-hero { padding:15px; }
+  .prob-row { grid-template-columns:58px 1fr 48px; gap:7px; }
+  [data-testid="stSidebar"] { min-width:min(88vw, 320px); }
+  .stButton > button, .stDownloadButton > button { width:100%; }
+  [data-testid="stTabs"] [role="tablist"] { overflow-x:auto; }
+  [data-testid="stTabs"] button[role="tab"] { white-space:nowrap; }
+}
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
+
+# ---------------------------------------------------------------------
+# UTILITAS TAMPILAN
+# ---------------------------------------------------------------------
+def render_stat(label, value, sub="", color=ACCENT):
+    return f"""
+    <div class="stat-card">
+      <div class="stat-top">
+        <div class="stat-label">{html.escape(str(label))}</div>
+        <span class="stat-dot" style="background:{color}"></span>
+      </div>
+      <div class="stat-value">{html.escape(str(value))}</div>
+      <div class="stat-sub">{html.escape(str(sub))}</div>
+    </div>
+    """
 
 
-# ---------------------------- Helper ----------------------------
-def kartu(label, value, sub, warna):
-    return (
-        f"<div class='stat-card' style='background:{warna}'>"
-        f"<div class='label'>{label}</div>"
-        f"<div class='value'>{value}</div>"
-        f"<div class='sub'>{sub}</div>"
-        f"</div>"
+def panel_open(title, caption=""):
+    st.markdown(
+        f'<div class="panel"><div class="panel-heading">{html.escape(title)}</div>'
+        + (f'<div class="panel-caption">{html.escape(caption)}</div>' if caption else ""),
+        unsafe_allow_html=True,
+    )
+
+
+def panel_close():
+    st.markdown("</div>", unsafe_allow_html=True)
+
+
+def page_header(eyebrow, title, subtitle):
+    st.markdown(
+        f"""
+        <div class="page-heading">
+          <div class="eyebrow">{html.escape(eyebrow)}</div>
+          <h1>{html.escape(title)}</h1>
+          <div class="page-subtitle">{html.escape(subtitle)}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
 
@@ -335,68 +278,8 @@ def bersihkan_teks(teks):
     return re.sub(r"\s+", " ", t).strip()
 
 
-@st.cache_resource(show_spinner="Memuat model mBERT...")
-def muat_model(folder: str):
-    folder_path = Path(folder)
-    bobot_tersedia = (
-        (folder_path / "config.json").exists()
-        and (
-            (folder_path / "model.safetensors").exists()
-            or (folder_path / "pytorch_model.bin").exists()
-        )
-    )
-    if not bobot_tersedia:
-        folder = snapshot_download(repo_id=folder, max_workers=1)
-    tokenizer = AutoTokenizer.from_pretrained(folder)
-    model = BertForSequenceClassification.from_pretrained(folder)
-    model.eval()
-    nama = [model.config.id2label[i] for i in range(model.config.num_labels)]
-    kelas_default = ["Pro", "Netral", "Kontra"]
-    kelas = nama if set(nama) == set(KELAS) else kelas_default
-    return tokenizer, model, kelas
-
-
-def prediksi_probabilitas(daftar_teks, tokenizer, model, ukuran_batch=16):
-    daftar_teks = [str(t) for t in daftar_teks]
-    hasil = []
-    with torch.no_grad():
-        for i in range(0, len(daftar_teks), ukuran_batch):
-            potong = daftar_teks[i:i + ukuran_batch]
-            enc = tokenizer([TARGET] * len(potong), potong, truncation="only_second",
-                            max_length=MAKS_PANJANG, padding=True, return_tensors="pt")
-            hasil.append(torch.softmax(model(**enc).logits.float(), dim=-1).numpy())
-    return np.vstack(hasil)
-
-
-def hitung_shap(teks, tokenizer, model, max_evals, kelas_model):
-    import shap
-    masker = shap.maskers.Text(r"\W+")
-    penjelas = shap.Explainer(
-        lambda x: prediksi_probabilitas(x, tokenizer, model),
-        masker,
-        output_names=kelas_model,
-    )
-    return penjelas([teks], max_evals=max_evals, batch_size=16)[0]
-
-
-def sorot_html(kata, nilai):
-    skala = max(float(np.abs(nilai).max()), 1e-9)
-    potongan = []
-    for k, v in zip(kata, nilai):
-        if not k.strip():
-            potongan.append(html.escape(k))
-            continue
-        a = min(abs(v) / skala, 1.0) * 0.7
-        warna = f"rgba(198,40,40,{a:.2f})" if v > 0 else f"rgba(21,101,192,{a:.2f})"
-        potongan.append(
-            f"<span style='background:{warna};padding:1px 3px;border-radius:2px'"
-            f" title='{v:+.3f}'>{html.escape(k)}</span>"
-        )
-    return "<div style='line-height:2.1;font-size:1rem'>" + "".join(potongan) + "</div>"
-
-
 @st.cache_data(show_spinner=False)
-def baca_csv_lokal(path: str):
+def baca_csv_lokal(path):
     for enc in ("utf-8-sig", "cp1252", "latin-1"):
         try:
             return pd.read_csv(path, dtype=str, encoding=enc, keep_default_na=False, na_values=[""])
@@ -406,533 +289,872 @@ def baca_csv_lokal(path: str):
 
 
 def muat(nama):
-    p = FOLDER_DATA / nama
-    if p.exists():
-        return baca_csv_lokal(str(p))
-    up = st.session_state.get("unggah", {}).get(nama)
-    if up is not None:
-        return pd.read_csv(up, dtype=str, keep_default_na=False, na_values=[""])
+    path = FOLDER_DATA / nama
+    if path.exists():
+        return baca_csv_lokal(str(path))
+    uploaded = st.session_state.get("unggah_data", {}).get(nama)
+    if uploaded is not None:
+        try:
+            uploaded.seek(0)
+            return pd.read_csv(uploaded, dtype=str, keep_default_na=False, na_values=[""])
+        except Exception:
+            return None
     return None
 
 
-def grafik_batang(seri, judul, ukuran=(5, 3)):
+def grafik_batang(seri, judul, ukuran=(6, 3.2)):
+    seri = seri.reindex([k for k in DISPLAY_ORDER if k in seri.index]).fillna(0)
     fig, ax = plt.subplots(figsize=ukuran)
-    seri = seri.reindex([k for k in KELAS if k in seri.index])
-    nilai = seri.values
-    warna = [WARNA[k] for k in seri.index]
-    ax.bar(seri.index, nilai, color=warna, width=0.55)
-    for i, v in enumerate(nilai):
-        ax.text(i, v, f"{int(v):,}", ha="center", va="bottom", fontsize=9, fontweight="bold")
-    ax.set_title(judul, fontsize=10, fontweight="bold", color="#1e293b")
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.tick_params(colors="#555", labelsize=9)
+    vals = seri.values.astype(float)
+    colors = [LABEL_COLORS[k] for k in seri.index]
+    ax.bar(seri.index, vals, color=colors, width=.56)
+    for i, value in enumerate(vals):
+        ax.text(i, value, f"{int(value):,}", ha="center", va="bottom", fontsize=9, color="#344256")
+    ax.set_title(judul, fontsize=10, fontweight="bold", color="#1b2a40", loc="left", pad=13)
+    ax.spines[["top", "right", "left"]].set_visible(False)
+    ax.spines["bottom"].set_color("#dfe5ed")
+    ax.tick_params(axis="y", left=False, labelleft=False)
+    ax.tick_params(axis="x", colors="#526176", labelsize=9)
     ax.set_facecolor("#ffffff")
     fig.patch.set_facecolor("#ffffff")
-    if len(nilai) > 0 and max(nilai) > 0:
-        ax.set_ylim(0, max(nilai) * 1.15)
+    if len(vals) and max(vals) > 0:
+        ax.set_ylim(0, max(vals) * 1.18)
+    fig.tight_layout()
     return fig
 
 
-# ---------------------------- Header ----------------------------
-st.markdown("""
-<div class="dash-header">
-    <h1>Dashboard Deteksi Stance — Pemanfaatan AI dalam Pembelajaran</h1>
-    <div class="sub">Model mBERT fine-tuning · Kelas: Pro / Kontra / Netral</div>
-</div>
-""", unsafe_allow_html=True)
+def tutup_fig(fig):
+    st.pyplot(fig, use_container_width=True)
+    plt.close(fig)
 
-# ---------------------------- Navigasi utama ----------------------------
-# Hanya satu widget navigasi dipakai di semua perangkat.
-# Ini mencegah state sidebar dan navigasi mobile saling menimpa saat Streamlit rerun.
-halaman = st.radio(
-    "Navigasi halaman",
-    ["1. Hasil dari data saya", "2. Uji data baru"],
-    horizontal=True,
-    label_visibility="collapsed",
-    key="halaman_aktif",
-)
+
+# ---------------------------------------------------------------------
+# MODEL mBERT DAN PEMETAAN KELAS
+# ---------------------------------------------------------------------
+@st.cache_resource(show_spinner="Memuat tokenizer dan model mBERT...")
+def muat_model(folder):
+    folder_path = Path(folder)
+    has_weights = (
+        (folder_path / "config.json").exists()
+        and (
+            (folder_path / "model.safetensors").exists()
+            or (folder_path / "pytorch_model.bin").exists()
+        )
+    )
+    model_source = folder if has_weights else snapshot_download(repo_id=folder, max_workers=1)
+    tokenizer = AutoTokenizer.from_pretrained(model_source)
+    model = AutoModelForSequenceClassification.from_pretrained(model_source)
+    model.eval()
+
+    # Penelitian menetapkan ID 0=Pro, ID 1=Netral, ID 2=Kontra.
+    # Validasi konfigurasi agar probabilitas tidak diam-diam tertukar.
+    if int(model.config.num_labels) != 3:
+        raise ValueError(
+            f"Model memiliki {model.config.num_labels} kelas, sedangkan aplikasi membutuhkan 3 kelas."
+        )
+
+    config_map = getattr(model.config, "id2label", {}) or {}
+    normalized_map = {}
+    for idx in range(3):
+        raw = config_map.get(idx, config_map.get(str(idx), ""))
+        raw = str(raw).strip().lower()
+        aliases = {
+            "pro": "Pro", "label_0": "Pro", "positive": "Pro",
+            "netral": "Netral", "neutral": "Netral", "label_2": "Netral",
+            "kontra": "Kontra", "negative": "Kontra", "label_1": "Kontra",
+        }
+        normalized_map[idx] = aliases.get(raw, ID_TO_LABEL[idx])
+
+    # Jika config menyimpan nama label eksplisit yang bertentangan dengan
+    # urutan kelas yang benar-benar digunakan model, hentikan proses daripada
+    # menampilkan probabilitas dengan nama kelas yang salah.
+    explicit_names = [
+        str(config_map.get(i, config_map.get(str(i), ""))).strip().lower()
+        for i in range(3)
+    ]
+    known = {"pro", "netral", "kontra", "positive", "neutral", "negative"}
+    if all(name in known for name in explicit_names):
+        if [normalized_map[i] for i in range(3)] != MODEL_CLASS_ORDER:
+            raise ValueError(
+                "Pemetaan label pada config model tidak sesuai penelitian. "
+                "Diperlukan ID 0=Pro, ID 1=Netral, ID 2=Kontra."
+            )
+
+    return tokenizer, model, MODEL_CLASS_ORDER
+
+
+def prediksi_probabilitas(daftar_teks, tokenizer, model, ukuran_batch=16):
+    teks = [str(item) for item in daftar_teks]
+    hasil = []
+    device = next(model.parameters()).device
+    with torch.no_grad():
+        for start in range(0, len(teks), ukuran_batch):
+            batch = teks[start:start + ukuran_batch]
+            encoded = tokenizer(
+                [TARGET] * len(batch),
+                batch,
+                truncation="only_second",
+                max_length=MAX_LENGTH,
+                padding=True,
+                return_tensors="pt",
+            )
+            encoded = {k: v.to(device) for k, v in encoded.items()}
+            logits = model(**encoded).logits.float()
+            hasil.append(torch.softmax(logits, dim=-1).cpu().numpy())
+    if not hasil:
+        return np.empty((0, 3))
+    return np.vstack(hasil)
+
+
+def hitung_shap(teks, tokenizer, model, max_evals, kelas_model):
+    import shap
+    masker = shap.maskers.Text(r"\W+")
+    penjelas = shap.Explainer(
+        lambda batch_text: prediksi_probabilitas(batch_text, tokenizer, model),
+        masker,
+        output_names=kelas_model,
+    )
+    return penjelas([teks], max_evals=max_evals, batch_size=16)[0]
+
+
+def sorot_html(kata, nilai):
+    skala = max(float(np.abs(nilai).max()), 1e-9)
+    potongan = []
+    for token, value in zip(kata, nilai):
+        escaped = html.escape(str(token))
+        if not str(token).strip():
+            potongan.append(escaped)
+            continue
+        alpha = min(abs(float(value)) / skala, 1.0) * .62 + .08
+        # Nilai positif mendorong kelas terpilih; negatif menjauhkan.
+        color = f"rgba(22,132,91,{alpha:.2f})" if value > 0 else f"rgba(208,68,75,{alpha:.2f})"
+        potongan.append(
+            f"<span style='background:{color};padding:2px 4px;border-radius:4px' "
+            f"title='{float(value):+.4f}'>{escaped}</span>"
+        )
+    return "<div style='line-height:2.35;font-size:.95rem'>" + "".join(potongan) + "</div>"
+
+
+def render_probabilities(prob, class_order):
+    for idx, label in enumerate(class_order):
+        value = float(prob[idx]) * 100
+        st.markdown(
+            f"""
+            <div class="prob-row">
+              <span style="font-weight:650;color:#45546a">{label}</span>
+              <div class="prob-track">
+                <div class="prob-fill" style="width:{value:.3f}%;background:{LABEL_COLORS[label]}"></div>
+              </div>
+              <span style="text-align:right;font-weight:750;color:#26364d">{value:.1f}%</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
+# ---------------------------------------------------------------------
+# STATE DAN SIDEBAR: SATU SUMBER STATE NAVIGASI
+# ---------------------------------------------------------------------
+if "halaman_aktif" not in st.session_state:
+    st.session_state.halaman_aktif = "Dashboard Data"
+if "unggah_data" not in st.session_state:
+    st.session_state.unggah_data = {}
+if "hasil_analisis_satu" not in st.session_state:
+    st.session_state.hasil_analisis_satu = None
+if "hasil_prediksi_csv" not in st.session_state:
+    st.session_state.hasil_prediksi_csv = None
 
 with st.sidebar:
-    st.markdown("### Panduan")
     st.markdown(
-        "- **Pro** — mendukung AI dalam pembelajaran\\n"
-        "- **Kontra** — menolak atau mengkhawatirkan dampak AI\\n"
-        "- **Netral** — tidak menunjukkan pandangan yang jelas"
+        """
+        <div class="brand-lockup">
+          <div class="brand-mark">AI</div>
+          <div>
+            <div class="brand-name">Stance Analytics</div>
+            <div class="brand-caption">mBERT · AI in Education</div>
+          </div>
+        </div>
+        <div class="sidebar-section">Workspace</div>
+        """,
+        unsafe_allow_html=True,
     )
-    st.caption("Dashboard deteksi stance, bukan analisis sentimen.")
+    st.radio(
+        "Navigasi",
+        ["Dashboard Data", "Uji Komentar Baru"],
+        key="halaman_aktif",
+        label_visibility="collapsed",
+    )
     st.markdown("---")
-    st.caption("Model: mBERT fine-tuning")
+    st.markdown('<div class="sidebar-section">Tentang klasifikasi</div>', unsafe_allow_html=True)
+    st.markdown(
+        """
+        <div class="sidebar-note">
+          <b style="color:#fff">Pro</b> · Mendukung penggunaan AI dalam pembelajaran<br><br>
+          <b style="color:#fff">Kontra</b> · Menolak atau mengkhawatirkan dampaknya<br><br>
+          <b style="color:#fff">Netral</b> · Tidak menunjukkan sikap yang jelas
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.caption("Analisis stance, bukan analisis sentimen.")
+    st.markdown("---")
+    st.markdown('<div class="sidebar-section">Sumber data dashboard</div>', unsafe_allow_html=True)
+    with st.expander("Unggah file CSV", expanded=False):
+        st.caption("Unggah hanya file yang belum tersedia di folder data_hasil.")
+        for filename in DATA_FILES:
+            if not (FOLDER_DATA / filename).exists():
+                uploaded = st.file_uploader(
+                    filename,
+                    type=["csv"],
+                    key=f"upload_{filename}",
+                )
+                if uploaded is not None:
+                    st.session_state.unggah_data[filename] = uploaded
+    st.markdown(
+        '<div class="small-muted">Model: kyyaa/stance-mbert-model</div>',
+        unsafe_allow_html=True,
+    )
 
-# =====================================================================
-# HALAMAN 1: HASIL DARI DATA SAYA
-# =====================================================================
-if halaman.startswith("1"):
-    with st.sidebar:
-        with st.expander("Unggah file (jika belum ada di data_hasil)"):
-            st.session_state.setdefault("unggah", {})
-            for nama in ["dataset_label_final.csv", "dataset_split_mbert.csv",
-                         "hasil_evaluasi_uji.csv", "riwayat_pelatihan.csv",
-                         "shap_kata_per_kelas.csv"]:
-                if not (FOLDER_DATA / nama).exists():
-                    st.session_state["unggah"][nama] = st.file_uploader(
-                        nama, type=["csv"], key="up_" + nama
-                    )
+# ---------------------------------------------------------------------
+# HALAMAN DASHBOARD DATA
+# ---------------------------------------------------------------------
+if st.session_state.halaman_aktif == "Dashboard Data":
+    page_header(
+        "Overview / Dataset",
+        "Dashboard Data",
+        "Ringkasan dataset berlabel, pembagian data, dan performa model deteksi stance.",
+    )
 
     data = muat("dataset_label_final.csv")
     if data is None:
         st.warning(
-            f"File `dataset_label_final.csv` belum ditemukan. Taruh di folder "
-            f"`{FOLDER_DATA.name}/` di sebelah `app.py`, atau unggah lewat sidebar."
+            f"File `dataset_label_final.csv` belum ditemukan. Simpan file di folder "
+            f"`{FOLDER_DATA.name}/` di sebelah app.py atau unggah melalui sidebar."
         )
         st.stop()
-    for k in ("label_final", "sumber_label"):
-        if k not in data.columns:
-            st.error(f"Kolom `{k}` tidak ada di dataset_label_final.csv. Kolom yang ada: {list(data.columns)}")
-            st.stop()
 
-    n = len(data)
-    n_manual = int((data["sumber_label"] == "Manual").sum())
-    n_otomatis = n - n_manual
-    pro = int((data["label_final"] == "Pro").sum())
-    kontra = int((data["label_final"] == "Kontra").sum())
-    netral = int((data["label_final"] == "Netral").sum())
-    pk_manual = int(data.loc[data["sumber_label"] == "Manual", "label_final"].isin(["Pro", "Kontra"]).sum())
+    required = {"label_final", "sumber_label"}
+    missing = required - set(data.columns)
+    if missing:
+        st.error(
+            "Kolom wajib tidak ditemukan pada dataset_label_final.csv: "
+            + ", ".join(sorted(missing))
+        )
+        st.stop()
 
-    baris = st.columns(6)
-    kartu_data = [
-        ("Total Komentar", f"{n:,}", "Relevant", WARNA_KARTU["ungu"]),
-        ("Label Manual", f"{n_manual:,}", f"{n_manual / max(n, 1) * 100:.1f}% dari total", WARNA_KARTU["biru"]),
-        ("Label Otomatis", f"{n_otomatis:,}", f"{n_otomatis / max(n, 1) * 100:.1f}% dari total", WARNA_KARTU["teal"]),
-        ("Kelas Pro", f"{pro:,}", f"{pro / max(n, 1) * 100:.1f}% · Pro+Kontra manual: {pk_manual:,}", WARNA_KARTU["hijau"]),
-        ("Kelas Kontra", f"{kontra:,}", f"{kontra / max(n, 1) * 100:.1f}% · Rasio P:K {pro / max(kontra, 1):.2f}", WARNA_KARTU["pink"]),
-        ("Kelas Netral", f"{netral:,}", f"{netral / max(n, 1) * 100:.1f}% dari semua", WARNA_KARTU["cyan"]),
+    data["label_final"] = data["label_final"].astype(str).str.strip()
+    data["sumber_label"] = data["sumber_label"].astype(str).str.strip()
+    total = len(data)
+    manual = int((data["sumber_label"] == "Manual").sum())
+    automatic = int((data["sumber_label"] == "Otomatis").sum())
+    counts = data["label_final"].value_counts()
+    count_pro = int(counts.get("Pro", 0))
+    count_kontra = int(counts.get("Kontra", 0))
+    count_netral = int(counts.get("Netral", 0))
+
+    metrics = [
+        ("Total komentar", f"{total:,}", "Seluruh data pada dataset", ACCENT),
+        ("Pro", f"{count_pro:,}", f"{count_pro / max(total, 1) * 100:.1f}% dari total", LABEL_COLORS["Pro"]),
+        ("Kontra", f"{count_kontra:,}", f"{count_kontra / max(total, 1) * 100:.1f}% dari total", LABEL_COLORS["Kontra"]),
+        ("Netral", f"{count_netral:,}", f"{count_netral / max(total, 1) * 100:.1f}% dari total", LABEL_COLORS["Netral"]),
     ]
-    for col, (lb, vl, sb, wr) in zip(baris, kartu_data):
+    cols = st.columns(4)
+    for col, item in zip(cols, metrics):
         with col:
-            st.markdown(kartu(lb, vl, sb, wr), unsafe_allow_html=True)
+            st.markdown(render_stat(*item), unsafe_allow_html=True)
 
-    st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
+    detail_cols = st.columns([1.35, 1])
+    with detail_cols[0]:
+        panel_open("Distribusi kelas stance", "Jumlah komentar berdasarkan label final.")
+        fig = grafik_batang(data["label_final"].value_counts(), "Distribusi label final")
+        tutup_fig(fig)
+        panel_close()
+    with detail_cols[1]:
+        panel_open("Komposisi sumber label", "Perbandingan label manual dan otomatis.")
+        source_counts = pd.Series({"Manual": manual, "Otomatis": automatic})
+        fig, ax = plt.subplots(figsize=(5, 3.2))
+        ax.pie(
+            source_counts.values,
+            labels=source_counts.index,
+            autopct="%1.1f%%",
+            startangle=90,
+            colors=["#2457a7", "#a9b8cc"],
+            textprops={"fontsize": 9, "color": "#344256"},
+            wedgeprops={"width": .42, "edgecolor": "white"},
+        )
+        ax.set_title("Sumber pelabelan", loc="left", fontsize=10, fontweight="bold", color="#1b2a40")
+        fig.patch.set_facecolor("#fff")
+        tutup_fig(fig)
+        panel_close()
 
-    t_dist, t_komentar, t_split, t_model, t_uji, t_shap = st.tabs(
-        ["Distribusi label", "Telusuri komentar", "Pembagian data",
-         "Pelatihan", "Evaluasi data uji", "SHAP"]
+    tabs = st.tabs(
+        ["Eksplorasi komentar", "Pembagian data", "Evaluasi model", "Riwayat pelatihan", "Analisis SHAP"]
     )
 
-    with t_dist:
-        a, b = st.columns(2)
-        with a:
-            st.markdown("<div class='panel'>", unsafe_allow_html=True)
-            st.pyplot(grafik_batang(data["label_final"].value_counts(), "Label final (semua Relevant)"))
-            st.markdown("</div>", unsafe_allow_html=True)
-        with b:
-            st.markdown("<div class='panel'>", unsafe_allow_html=True)
-            st.pyplot(grafik_batang(
-                data.loc[data["sumber_label"] == "Manual", "label_final"].value_counts(),
-                "Label manual saja"
-            ))
-            st.markdown("</div>", unsafe_allow_html=True)
-
-        st.markdown("<div class='panel'>", unsafe_allow_html=True)
-        tab = pd.crosstab(data["sumber_label"], data["label_final"]).reindex(columns=KELAS, fill_value=0)
-        tab["Total"] = tab.sum(axis=1)
-        tab.loc["Total"] = tab.sum()
-        st.dataframe(tab, width="stretch")
-        st.markdown("</div>", unsafe_allow_html=True)
-
-        if {"label_otomatis", "label_manual"} <= set(data.columns):
-            st.markdown("<div class='panel'><div class='panel-title'>Label otomatis vs label manual</div>",
-                        unsafe_allow_html=True)
-            sm = data[data["label_manual"].notna()]
-            ct = pd.crosstab(sm["label_otomatis"], sm["label_manual"]).reindex(
-                index=KELAS, columns=KELAS, fill_value=0
+    # Tab eksplorasi
+    with tabs[0]:
+        left, right = st.columns([1, 1.5])
+        with left:
+            panel_open("Ringkasan dataset")
+            summary = pd.DataFrame(
+                {
+                    "Informasi": ["Total komentar", "Label manual", "Label otomatis", "Jumlah Pro", "Jumlah Kontra", "Jumlah Netral"],
+                    "Nilai": [total, manual, automatic, count_pro, count_kontra, count_netral],
+                }
             )
-            ct.index = [f"Otomatis: {k}" for k in KELAS]
-            ct.columns = [f"Manual: {k}" for k in KELAS]
-            st.dataframe(ct, width="stretch")
-            cocok = (sm["label_otomatis"] == sm["label_manual"]).mean() * 100
-            st.caption(
-                f"Kesesuaian label otomatis dengan label manual: {cocok:.1f}% dari {len(sm):,} komentar. "
-                "Label otomatis adalah label lemah (weak label), jadi tidak dipakai sebagai acuan evaluasi."
-            )
-            st.markdown("</div>", unsafe_allow_html=True)
+            st.dataframe(summary, hide_index=True, use_container_width=True)
+            panel_close()
+        with right:
+            panel_open("Distribusi label berdasarkan sumber")
+            cross = pd.crosstab(data["sumber_label"], data["label_final"]).reindex(columns=DISPLAY_ORDER, fill_value=0)
+            st.dataframe(cross, use_container_width=True)
+            panel_close()
 
-    with t_komentar:
-        st.markdown("<div class='panel'>", unsafe_allow_html=True)
-        f1, f2, f3 = st.columns([1, 1, 2])
-        pilih_label = f1.multiselect("Label final", KELAS, default=KELAS)
-        pilih_sumber = f2.multiselect("Sumber label", ["Manual", "Otomatis"], default=["Manual", "Otomatis"])
-        cari = f3.text_input("Cari kata dalam komentar")
-        kol_teks = "Komentar" if "Komentar" in data.columns else "teks_bersih"
-        tampil = data[data["label_final"].isin(pilih_label) & data["sumber_label"].isin(pilih_sumber)]
-        if cari:
-            tampil = tampil[tampil[kol_teks].fillna("").str.contains(cari, case=False, regex=False)]
-        st.write(f"**{len(tampil):,}** komentar cocok")
-        kolom_pilihan = [k for k in ["id_unik", kol_teks, "label_otomatis", "label_manual",
-                                     "label_final", "sumber_label"] if k in tampil.columns]
-        st.dataframe(tampil[kolom_pilihan].head(1000), width="stretch", height=420)
-        st.download_button(
-            "Unduh hasil filter (CSV)",
-            tampil[kolom_pilihan].to_csv(index=False).encode("utf-8-sig"),
-            "komentar_terfilter.csv", "text/csv"
+        panel_open("Telusuri komentar", "Filter label dan sumber, lalu cari kata pada teks komentar.")
+        f1, f2, f3 = st.columns([1, 1, 1.5])
+        selected_labels = f1.multiselect("Label final", DISPLAY_ORDER, default=DISPLAY_ORDER)
+        selected_sources = f2.multiselect(
+            "Sumber label",
+            sorted(data["sumber_label"].dropna().unique().tolist()),
+            default=sorted(data["sumber_label"].dropna().unique().tolist()),
         )
-        st.markdown("</div>", unsafe_allow_html=True)
-
-    with t_split:
-        st.markdown("<div class='panel'>", unsafe_allow_html=True)
-        sp = muat("dataset_split_mbert.csv")
-        if sp is None or "bagian" not in sp.columns:
-            st.info("Butuh `dataset_split_mbert.csv`.")
+        search_text = f3.text_input("Cari dalam komentar", placeholder="Ketik kata kunci...")
+        text_column = "Komentar" if "Komentar" in data.columns else (
+            "teks_bersih" if "teks_bersih" in data.columns else None
+        )
+        filtered = data[
+            data["label_final"].isin(selected_labels)
+            & data["sumber_label"].isin(selected_sources)
+        ].copy()
+        if search_text and text_column:
+            filtered = filtered[
+                filtered[text_column].fillna("").astype(str).str.contains(
+                    search_text, case=False, regex=False
+                )
+            ]
+        st.caption(f"{len(filtered):,} komentar sesuai filter · Menampilkan maksimal 1.000 baris.")
+        chosen_columns = [
+            c for c in ["id_unik", text_column, "label_otomatis", "label_manual", "label_final", "sumber_label"]
+            if c and c in filtered.columns
+        ]
+        if chosen_columns:
+            st.dataframe(filtered[chosen_columns].head(1000), use_container_width=True, height=380)
+            st.download_button(
+                "Unduh hasil filter CSV",
+                filtered[chosen_columns].to_csv(index=False).encode("utf-8-sig"),
+                "komentar_terfilter.csv",
+                "text/csv",
+                key="download_filtered",
+            )
         else:
-            nama_bagian = {
+            st.info("Kolom komentar tidak ditemukan pada dataset.")
+        panel_close()
+
+        if {"label_otomatis", "label_manual"}.issubset(data.columns):
+            panel_open("Kesesuaian label otomatis dan manual")
+            manually_reviewed = data[data["label_manual"].notna()]
+            if not manually_reviewed.empty:
+                agreement = (
+                    manually_reviewed["label_otomatis"] == manually_reviewed["label_manual"]
+                ).mean() * 100
+                st.metric("Persentase kesesuaian", f"{agreement:.1f}%")
+                st.caption(
+                    f"Dihitung dari {len(manually_reviewed):,} komentar yang memiliki label manual. "
+                    "Label otomatis merupakan weak label, bukan acuan evaluasi final."
+                )
+            else:
+                st.info("Belum ada baris yang memiliki label manual.")
+            panel_close()
+
+    # Tab pembagian data
+    with tabs[1]:
+        panel_open("Pembagian dataset", "Rincian data latih, validasi, data latih tambahan, dan data uji independen.")
+        split = muat("dataset_split_mbert.csv")
+        if split is None or "bagian" not in split.columns:
+            st.info("File `dataset_split_mbert.csv` belum tersedia atau tidak memiliki kolom `bagian`.")
+        else:
+            split_names = {
                 "latih_manual": "Latih (manual)",
                 "validasi_manual": "Validasi (manual)",
                 "latih_otomatis": "Latih tambahan (otomatis)",
                 "uji_independen": "Uji independen (manual)",
             }
-            tabel = pd.crosstab(sp["bagian"], sp["label_final"]).reindex(columns=KELAS, fill_value=0)
-            tabel["Total"] = tabel.sum(axis=1)
-            tabel.index = [nama_bagian.get(i, i) for i in tabel.index]
-            st.dataframe(tabel, width="stretch")
-            st.caption(
-                "Data uji independen hanya berasal dari label manual dan tidak dipakai untuk pelatihan "
-                "maupun pemilihan model."
+            if "label_final" in split.columns:
+                split_table = pd.crosstab(split["bagian"], split["label_final"]).reindex(
+                    columns=DISPLAY_ORDER, fill_value=0
+                )
+                split_table["Total"] = split_table.sum(axis=1)
+                split_table.index = [split_names.get(str(i), str(i)) for i in split_table.index]
+                st.dataframe(split_table, use_container_width=True)
+                st.bar_chart(split_table[["Total"]])
+            else:
+                st.warning("Kolom `label_final` tidak ditemukan pada file pembagian data.")
+            st.markdown(
+                '<div class="soft-note">Data uji independen berasal dari label manual dan tidak digunakan '
+                'untuk pelatihan maupun pemilihan model.</div>',
+                unsafe_allow_html=True,
             )
-        st.markdown("</div>", unsafe_allow_html=True)
+        panel_close()
 
-    with t_model:
-        rw = muat("riwayat_pelatihan.csv")
-        if rw is None:
-            st.info("Butuh `riwayat_pelatihan.csv`.")
+    # Tab evaluasi model
+    with tabs[2]:
+        evaluation = muat("hasil_evaluasi_uji.csv")
+        if evaluation is None:
+            st.info("File `hasil_evaluasi_uji.csv` belum tersedia.")
+        elif not {"label_manual", "prediksi_model"}.issubset(evaluation.columns):
+            st.error("File evaluasi harus memiliki kolom `label_manual` dan `prediksi_model`.")
         else:
-            for k in ("epoch", "train_loss", "val_loss", "val_macro_f1"):
-                rw[k] = pd.to_numeric(rw[k], errors="coerce")
-            cols = st.columns(rw["konfigurasi"].nunique())
-            for col, (nama, g) in zip(cols, rw.groupby("konfigurasi")):
-                with col:
-                    st.markdown("<div class='panel'>", unsafe_allow_html=True)
-                    fig, ax = plt.subplots(figsize=(4.5, 3))
-                    ax.plot(g["epoch"], g["train_loss"], marker="o", label="Loss latih", linewidth=2)
-                    ax.plot(g["epoch"], g["val_loss"], marker="o", label="Loss validasi", linewidth=2)
-                    ax.set_title(f"Konfigurasi {nama}", fontsize=10, fontweight="bold", color="#1e293b")
-                    ax.set_xlabel("Epoch", fontsize=9)
-                    ax.legend(frameon=False, fontsize=8)
-                    ax.spines["top"].set_visible(False)
-                    ax.spines["right"].set_visible(False)
-                    ax.grid(alpha=0.25, linestyle="--")
-                    st.pyplot(fig)
-                    plt.close(fig)
-                    st.markdown("</div>", unsafe_allow_html=True)
-            st.markdown("<div class='panel'>", unsafe_allow_html=True)
-            st.dataframe(rw, width="stretch")
-            st.caption("Konfigurasi dipilih berdasarkan macro-F1 pada data validasi, bukan data uji.")
-            st.markdown("</div>", unsafe_allow_html=True)
-
-    with t_uji:
-        ev = muat("hasil_evaluasi_uji.csv")
-        if ev is None:
-            st.info("Butuh `hasil_evaluasi_uji.csv`.")
-        else:
-            from sklearn.metrics import (accuracy_score, classification_report,
-                                         confusion_matrix, precision_recall_fscore_support)
-            y, p = ev["label_manual"], ev["prediksi_model"]
-            acc = accuracy_score(y, p)
-            pr, rc, f1, _ = precision_recall_fscore_support(
-                y, p, labels=KELAS, average="macro", zero_division=0
+            from sklearn.metrics import (
+                accuracy_score,
+                classification_report,
+                confusion_matrix,
+                precision_recall_fscore_support,
             )
-
-            baris = st.columns(5)
-            for col, (lb, vl, sb, wr) in zip(baris, [
-                ("Jumlah data uji", f"{len(ev):,}", "sampel uji independen", WARNA_KARTU["ungu"]),
-                ("Akurasi", f"{acc * 100:.2f}%", "overall accuracy", WARNA_KARTU["biru"]),
-                ("Macro precision", f"{pr:.3f}", "rata-rata kelas", WARNA_KARTU["teal"]),
-                ("Macro recall", f"{rc:.3f}", "rata-rata kelas", WARNA_KARTU["hijau"]),
-                ("Macro F1", f"{f1:.3f}", "metrik utama", WARNA_KARTU["oranye"]),
-            ]):
+            y_true = evaluation["label_manual"].astype(str)
+            y_pred = evaluation["prediksi_model"].astype(str)
+            accuracy = accuracy_score(y_true, y_pred)
+            precision, recall, macro_f1, _ = precision_recall_fscore_support(
+                y_true, y_pred, labels=DISPLAY_ORDER, average="macro", zero_division=0
+            )
+            eval_metrics = [
+                ("Data uji", f"{len(evaluation):,}", "Sampel evaluasi independen", ACCENT),
+                ("Accuracy", f"{accuracy * 100:.2f}%", "Akurasi keseluruhan", "#2457a7"),
+                ("Macro precision", f"{precision:.3f}", "Rata-rata antar kelas", "#0d9488"),
+                ("Macro recall", f"{recall:.3f}", "Rata-rata antar kelas", "#7c5ac7"),
+                ("Macro F1", f"{macro_f1:.3f}", "Metrik utama antar kelas", "#d18a36"),
+            ]
+            eval_cols = st.columns(5)
+            for col, item in zip(eval_cols, eval_metrics):
                 with col:
-                    st.markdown(kartu(lb, vl, sb, wr), unsafe_allow_html=True)
+                    st.markdown(render_stat(*item), unsafe_allow_html=True)
 
             st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
-
-            a, b = st.columns(2)
-            with a:
-                st.markdown("<div class='panel'><div class='panel-title'>Classification report</div>",
-                            unsafe_allow_html=True)
-                lap = pd.DataFrame(
-                    classification_report(y, p, labels=KELAS, output_dict=True, zero_division=0)
+            c1, c2 = st.columns(2)
+            with c1:
+                panel_open("Classification report")
+                report = pd.DataFrame(
+                    classification_report(
+                        y_true, y_pred, labels=DISPLAY_ORDER,
+                        output_dict=True, zero_division=0
+                    )
                 ).T
-                st.dataframe(lap.round(3), width="stretch")
-                st.markdown("</div>", unsafe_allow_html=True)
-            with b:
-                st.markdown("<div class='panel'><div class='panel-title'>Confusion matrix</div>",
-                            unsafe_allow_html=True)
-                cm = confusion_matrix(y, p, labels=KELAS)
-                fig, ax = plt.subplots(figsize=(4.5, 3.8))
+                st.dataframe(report.round(3), use_container_width=True)
+                panel_close()
+            with c2:
+                panel_open("Confusion matrix", "Baris = label manual · Kolom = prediksi model.")
+                cm = confusion_matrix(y_true, y_pred, labels=DISPLAY_ORDER)
+                fig, ax = plt.subplots(figsize=(5, 4))
                 ax.imshow(cm, cmap="Blues")
-                ax.set_xticks(range(3), KELAS)
-                ax.set_yticks(range(3), KELAS)
-                ax.set_xlabel("Prediksi model")
-                ax.set_ylabel("Label manual (asli)")
-                for i in range(3):
-                    for j in range(3):
-                        ax.text(j, i, cm[i, j], ha="center", va="center", fontweight="bold",
-                                color="white" if cm[i, j] > cm.max() / 2 else "black")
-                st.pyplot(fig)
-                plt.close(fig)
-                st.markdown("</div>", unsafe_allow_html=True)
-
-            st.caption(
-                "Akurasi bisa tampak tinggi karena kelas Netral mendominasi. "
-                "Macro-F1 dan metrik per kelas lebih jujur menilai kemampuan mendeteksi Pro dan Kontra."
+                ax.set_xticks(range(3), DISPLAY_ORDER)
+                ax.set_yticks(range(3), DISPLAY_ORDER)
+                ax.set_xlabel("Prediksi model", fontsize=9)
+                ax.set_ylabel("Label manual", fontsize=9)
+                for row in range(3):
+                    for col in range(3):
+                        ax.text(
+                            col, row, f"{cm[row, col]:,}",
+                            ha="center", va="center", fontweight="bold",
+                            color="white" if cm[row, col] > cm.max() / 2 else "#26364d",
+                        )
+                fig.tight_layout()
+                tutup_fig(fig)
+                panel_close()
+            st.markdown(
+                '<div class="soft-note">Akurasi dapat terlihat tinggi ketika kelas tertentu mendominasi. '
+                'Macro-F1 dan metrik per kelas membantu melihat performa model secara lebih seimbang.</div>',
+                unsafe_allow_html=True,
             )
-            st.markdown("<div class='panel'><div class='panel-title'>Contoh prediksi</div>",
-                        unsafe_allow_html=True)
-            salah = st.checkbox("Tampilkan hanya yang salah prediksi", value=True)
-            cuplikan = ev[ev["label_manual"] != ev["prediksi_model"]] if salah else ev
-            kol = [k for k in ["Komentar", "label_manual", "prediksi_model",
-                               "prob_Pro", "prob_Kontra", "prob_Netral"] if k in cuplikan.columns]
-            st.dataframe(cuplikan[kol].head(500), width="stretch", height=360)
-            st.markdown("</div>", unsafe_allow_html=True)
+            panel_open("Contoh prediksi pada data uji")
+            only_wrong = st.checkbox("Tampilkan hanya prediksi yang salah", value=True, key="only_wrong_eval")
+            sample = evaluation[y_true != y_pred] if only_wrong else evaluation
+            display_cols = [
+                c for c in ["Komentar", "label_manual", "prediksi_model",
+                            "prob_Pro", "prob_Kontra", "prob_Netral"]
+                if c in sample.columns
+            ]
+            st.dataframe(sample[display_cols].head(500), use_container_width=True, height=350)
+            panel_close()
 
-    with t_shap:
-        sh = muat("shap_kata_per_kelas.csv")
-        if sh is None:
-            st.info("Butuh `shap_kata_per_kelas.csv`.")
+    # Tab riwayat pelatihan
+    with tabs[3]:
+        history = muat("riwayat_pelatihan.csv")
+        if history is None:
+            st.info("File `riwayat_pelatihan.csv` belum tersedia.")
         else:
-            sh["total"] = pd.to_numeric(sh["total"], errors="coerce")
-            sh["muncul"] = pd.to_numeric(sh["muncul"], errors="coerce")
-            st.markdown("<div class='panel'>", unsafe_allow_html=True)
-            a, b = st.columns(2)
-            bhs = a.selectbox("Bahasa", sorted(sh["bahasa"].unique()))
-            kls = b.selectbox("Kelas prediksi", [k for k in KELAS if k in set(sh["kelas"])])
-            g = sh[(sh["bahasa"] == bhs) & (sh["kelas"] == kls)].sort_values(
-                "total", ascending=False
-            ).head(15)
-            fig, ax = plt.subplots(figsize=(6, 0.35 * len(g) + 1))
-            ax.barh(g["kata"][::-1], g["total"][::-1], color=WARNA[kls])
-            ax.set_xlabel(f"Total kontribusi SHAP terhadap «{kls}»", fontsize=9)
-            ax.spines["top"].set_visible(False)
-            ax.spines["right"].set_visible(False)
-            ax.tick_params(labelsize=9)
-            st.pyplot(fig)
-            plt.close(fig)
-            st.caption(
-                "Kata di atas paling kuat mendorong model memprediksi kelas terpilih. "
-                "Jika kata-kata ini mirip kamus pelabelan, model sebagian besar mengandalkan kata kunci."
-            )
-            st.markdown("</div>", unsafe_allow_html=True)
+            required_history = {"epoch", "train_loss", "val_loss", "val_macro_f1"}
+            if not required_history.issubset(history.columns):
+                st.error("Kolom riwayat pelatihan belum lengkap: " + ", ".join(sorted(required_history - set(history.columns))))
+            else:
+                for col_name in ["epoch", "train_loss", "val_loss", "val_macro_f1"]:
+                    history[col_name] = pd.to_numeric(history[col_name], errors="coerce")
+                if "konfigurasi" not in history.columns:
+                    history["konfigurasi"] = "Model"
+                configs = history["konfigurasi"].dropna().unique().tolist()
+                chart_cols = st.columns(min(max(len(configs), 1), 2))
+                for index, (config, group) in enumerate(history.groupby("konfigurasi")):
+                    with chart_cols[index % len(chart_cols)]:
+                        panel_open(f"Konfigurasi {config}", "Loss training dan validation per epoch.")
+                        fig, ax = plt.subplots(figsize=(5.5, 3.1))
+                        ax.plot(group["epoch"], group["train_loss"], marker="o", label="Train loss", linewidth=2)
+                        ax.plot(group["epoch"], group["val_loss"], marker="o", label="Validation loss", linewidth=2)
+                        ax.set_xlabel("Epoch")
+                        ax.set_ylabel("Loss")
+                        ax.legend(frameon=False, fontsize=8)
+                        ax.grid(alpha=.2, linestyle="--")
+                        ax.spines[["top", "right"]].set_visible(False)
+                        fig.tight_layout()
+                        tutup_fig(fig)
+                        panel_close()
+                panel_open("Log riwayat pelatihan")
+                st.dataframe(history, use_container_width=True)
+                st.caption("Konfigurasi model dipilih berdasarkan macro-F1 pada data validasi, bukan data uji.")
+                panel_close()
 
-# =====================================================================
-# HALAMAN 2: UJI DATA BARU
-# =====================================================================
+    # Tab SHAP agregat
+    with tabs[4]:
+        shap_data = muat("shap_kata_per_kelas.csv")
+        if shap_data is None:
+            st.info("File `shap_kata_per_kelas.csv` belum tersedia.")
+        else:
+            required_shap = {"bahasa", "kelas", "kata", "total", "muncul"}
+            if not required_shap.issubset(shap_data.columns):
+                st.error("Kolom SHAP belum lengkap: " + ", ".join(sorted(required_shap - set(shap_data.columns))))
+            else:
+                shap_data["total"] = pd.to_numeric(shap_data["total"], errors="coerce")
+                shap_data["muncul"] = pd.to_numeric(shap_data["muncul"], errors="coerce")
+                panel_open("Kontribusi kata berdasarkan SHAP", "Kata dengan kontribusi agregat terbesar pada kelas terpilih.")
+                a, b = st.columns(2)
+                languages = sorted(shap_data["bahasa"].dropna().unique().tolist())
+                available_classes = [label for label in DISPLAY_ORDER if label in set(shap_data["kelas"])]
+                language = a.selectbox("Bahasa", languages)
+                chosen_class = b.selectbox("Kelas prediksi", available_classes)
+                group = shap_data[
+                    (shap_data["bahasa"] == language) & (shap_data["kelas"] == chosen_class)
+                ].sort_values("total", ascending=False).head(15)
+                if group.empty:
+                    st.info("Tidak ada data SHAP untuk pilihan tersebut.")
+                else:
+                    fig, ax = plt.subplots(figsize=(7, max(2.7, .36 * len(group) + 1)))
+                    ax.barh(group["kata"][::-1], group["total"][::-1], color=LABEL_COLORS[chosen_class])
+                    ax.set_xlabel(f"Total kontribusi SHAP terhadap {chosen_class}")
+                    ax.spines[["top", "right"]].set_visible(False)
+                    ax.tick_params(labelsize=9)
+                    fig.tight_layout()
+                    tutup_fig(fig)
+                st.caption(
+                    "Kata dengan nilai agregat tertinggi paling sering/kuat berkontribusi terhadap "
+                    "prediksi kelas terpilih pada data penjelasan SHAP."
+                )
+                panel_close()
+
+# ---------------------------------------------------------------------
+# HALAMAN UJI KOMENTAR BARU
+# ---------------------------------------------------------------------
 else:
-    st.subheader("Uji komentar baru")
-    st.caption("Masukkan komentar berbahasa Indonesia atau Inggris untuk memprediksi pandangannya terhadap pemanfaatan AI dalam pembelajaran.")
-    folder = st.sidebar.text_input("Folder / repo model", value=FOLDER_MODEL)
-    st.info(  
-            "Model dilatih dengan label otomatis (weak label) dan label manual. "
-            "Hasil adalah dugaan model, bukan kebenaran mutlak."
+    page_header(
+        "Inference / Prediction",
+        "Uji Komentar Baru",
+        "Analisis sikap komentar terhadap pemanfaatan Artificial Intelligence dalam pembelajaran.",
     )
+    st.markdown(
+        '<div class="soft-note">Model menghasilkan salah satu dari tiga kelas: <b>Pro</b>, '
+        '<b>Kontra</b>, atau <b>Netral</b>. Prediksi merupakan keluaran model, bukan penilaian mutlak '
+        'atas maksud penulis komentar.</div>',
+        unsafe_allow_html=True,
+    )
+    with st.expander("Pengaturan model", expanded=False):
+        model_folder = st.text_input("Folder lokal atau repository Hugging Face", value=DEFAULT_MODEL, key="model_folder_input")
+
     try:
-        tokenizer, model, KLS = muat_model(folder)
-    except Exception as e:
-        st.error(f"Model gagal dimuat: {e}")
+        tokenizer, model, class_order = muat_model(model_folder)
+    except Exception as error:
+        st.error(f"Model gagal dimuat: {error}")
         st.stop()
 
-    tab1, tab2 = st.tabs(["Satu komentar", "Banyak komentar (CSV)"])
+    one_tab, csv_tab = st.tabs(["Satu komentar", "Banyak komentar (CSV)"])
 
-    with tab1:
-        st.markdown("<div class='panel'>", unsafe_allow_html=True)
-        contoh = {
-            "(tulis sendiri)": "",
-            "Contoh Pro": "ChatGPT sangat membantu saya memahami materi kuliah, belajar jadi lebih mudah.",
-            "Contoh Kontra": "AI will destroy students' critical thinking, schools should ban it.",
-            "Contoh Netral": "Apakah AI sudah dipakai di sekolah negeri?",
-        }
-        pilih = st.selectbox("Contoh cepat", list(contoh))
-        komentar = st.text_area(
-            "Komentar", value=contoh[pilih], height=120,
-            placeholder="Tulis komentar dalam Bahasa Indonesia atau Inggris..."
-        )
-        pakai_shap = st.checkbox("Tampilkan penjelasan SHAP (proses lebih lama)", value=False)
-        max_evals = st.slider("Ketelitian SHAP", 100, 500, 200, 50) if pakai_shap else 200
-        st.markdown("</div>", unsafe_allow_html=True)
+    with one_tab:
+        left, right = st.columns([1.25, .75], gap="large")
+        with left:
+            panel_open("Input komentar", "Masukkan komentar YouTube berbahasa Indonesia atau Inggris.")
+            examples = {
+                "(Tulis komentar sendiri)": "",
+                "Contoh Pro": "ChatGPT sangat membantu saya memahami materi kuliah, belajar jadi lebih mudah.",
+                "Contoh Kontra": "AI will destroy students' critical thinking, schools should ban it.",
+                "Contoh Netral": "Apakah AI sudah dipakai di sekolah negeri?",
+            }
+            def apply_example():
+                selected_example = st.session_state.get("example_comment", "(Tulis komentar sendiri)")
+                st.session_state.comment_input = examples[selected_example]
 
-        if st.button("Analisis", type="primary"):
-            bersih = bersihkan_teks(komentar)
-            if not any(c.isalpha() for c in bersih):
-                st.warning("Komentar kosong atau tidak berisi huruf.")
-            else:
-                prob = prediksi_probabilitas([bersih], tokenizer, model)[0]
-                idx = int(prob.argmax())
-                label = KLS[idx]
-                keyakinan = prob[idx] * 100
+            example_choice = st.selectbox(
+                "Gunakan contoh komentar",
+                list(examples),
+                key="example_comment",
+                on_change=apply_example,
+            )
+            if "comment_input" not in st.session_state:
+                st.session_state.comment_input = examples[example_choice]
+            with st.form("form_analisis_komentar", clear_on_submit=False):
+                comment = st.text_area(
+                    "Komentar YouTube",
+                    height=145,
+                    placeholder="Tempel atau tulis komentar di sini...",
+                    key="comment_input",
+                )
+                shap_enabled = st.checkbox("Aktifkan penjelasan SHAP (membutuhkan waktu lebih lama)", value=False)
+                shap_evals = st.slider("Jumlah evaluasi SHAP", 100, 500, 200, 50, disabled=not shap_enabled)
+                submitted = st.form_submit_button("Analisis komentar", type="primary", use_container_width=True)
+            panel_close()
 
-                baris = st.columns(3)
-                with baris[0]:
+            if submitted:
+                cleaned = bersihkan_teks(comment)
+                if not any(char.isalpha() for char in cleaned):
+                    st.warning("Komentar kosong atau tidak berisi huruf. Masukkan komentar terlebih dahulu.")
+                else:
+                    try:
+                        with st.spinner("Model mBERT sedang menganalisis komentar..."):
+                            probabilities = prediksi_probabilitas([cleaned], tokenizer, model)[0]
+                            predicted_index = int(np.argmax(probabilities))
+                            predicted_label = class_order[predicted_index]
+                            result = {
+                                "raw": comment,
+                                "cleaned": cleaned,
+                                "prob": probabilities.tolist(),
+                                "label": predicted_label,
+                                "shap_enabled": bool(shap_enabled),
+                                "shap_evals": int(shap_evals),
+                                "shap_values": None,
+                                "shap_error": None,
+                            }
+                            if shap_enabled:
+                                try:
+                                    shap_values = hitung_shap(
+                                        cleaned, tokenizer, model, int(shap_evals), class_order
+                                    )
+                                    result["shap_values"] = {
+                                        "tokens": [str(x) for x in shap_values.data],
+                                        "values": np.asarray(shap_values.values[:, predicted_index], dtype=float).tolist(),
+                                    }
+                                except Exception as shap_error:
+                                    result["shap_error"] = str(shap_error)
+                            st.session_state.hasil_analisis_satu = result
+                    except Exception as error:
+                        st.error(f"Analisis gagal dijalankan: {error}")
+
+        with right:
+            panel_open("Alur analisis")
+            st.markdown(
+                """
+                **01 · Input**  
+                Komentar dibersihkan dengan preprocessing yang digunakan aplikasi.
+
+                **02 · Inferensi mBERT**  
+                Teks dipasangkan dengan target penelitian dan diproses oleh model fine-tuning.
+
+                **03 · Klasifikasi**  
+                Probabilitas softmax dipetakan ke tiga kelas sesuai ID model.
+
+                **04 · Interpretasi**  
+                SHAP dapat digunakan untuk melihat kontribusi kata terhadap prediksi.
+                """
+            )
+            panel_close()
+
+        result = st.session_state.hasil_analisis_satu
+        if result is not None:
+            st.markdown("---")
+            st.markdown("### Hasil analisis")
+            label = result["label"]
+            probability = np.asarray(result["prob"], dtype=float)
+            confidence = float(probability[class_order.index(label)]) * 100
+            st.markdown(
+                f"""
+                <div class="result-hero" style="--result-color:{LABEL_COLORS[label]}">
+                  <div class="eyebrow">Prediksi stance</div>
+                  <div class="result-label">{label}</div>
+                  <div class="result-meta">{html.escape(PENJELASAN[label])}</div>
+                  <div style="margin-top:12px;font-size:.82rem;color:#53647b">
+                    Tingkat probabilitas kelas terpilih: <b style="color:#1b2a40">{confidence:.1f}%</b>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            r1, r2 = st.columns([1, 1])
+            with r1:
+                panel_open("Probabilitas setiap kelas", "Nilai softmax dari output model mBERT.")
+                render_probabilities(probability, class_order)
+                panel_close()
+            with r2:
+                panel_open("Komentar yang dianalisis")
+                st.write(result["raw"])
+                st.caption("Teks setelah preprocessing")
+                st.code(result["cleaned"], language=None)
+                panel_close()
+
+            if result.get("shap_enabled"):
+                st.markdown("### Interpretasi SHAP")
+                if result.get("shap_error"):
+                    st.warning(f"SHAP tidak berhasil dihitung: {result['shap_error']}")
+                elif result.get("shap_values"):
+                    tokens = result["shap_values"]["tokens"]
+                    values = np.asarray(result["shap_values"]["values"], dtype=float)
+                    panel_open(f"Kontribusi kata terhadap prediksi {label}")
                     st.markdown(
-                        kartu("Prediksi", label, PENJELASAN[label].replace("**", ""), WARNA[label]),
-                        unsafe_allow_html=True
+                        '<div class="small-muted">Hijau = mendorong prediksi ke kelas terpilih · '
+                        'Merah = menjauhkan prediksi dari kelas terpilih. Arahkan kursor ke kata untuk melihat nilai.</div>',
+                        unsafe_allow_html=True,
                     )
-                with baris[1]:
-                    st.markdown(
-                        kartu("Keyakinan model", f"{keyakinan:.1f}%",
-                              "probabilitas kelas terpilih", WARNA_KARTU["biru"]),
-                        unsafe_allow_html=True
-                    )
-                with baris[2]:
-                    st.markdown(
-                        kartu("Probabilitas tertinggi", f"{keyakinan:.1f}%",
-                              "softmax output", WARNA_KARTU["teal"]),
-                        unsafe_allow_html=True
-                    )
-
-                st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
-
-                c1, c2 = st.columns([1, 2])
-                with c1:
-                    st.markdown("<div class='panel'><div class='panel-title'>Probabilitas per kelas</div>",
-                                unsafe_allow_html=True)
-                    fig, ax = plt.subplots(figsize=(5, 2.2))
-                    ax.barh(KLS, prob * 100, color=[WARNA[k] for k in KLS])
-                    ax.set_xlim(0, 100)
-                    ax.set_xlabel("Probabilitas (%)", fontsize=9)
-                    ax.invert_yaxis()
-                    for i, v in enumerate(prob * 100):
-                        ax.text(v + 1, i, f"{v:.1f}%", va="center", fontsize=9, fontweight="bold")
-                    ax.spines["top"].set_visible(False)
-                    ax.spines["right"].set_visible(False)
-                    ax.tick_params(labelsize=9)
-                    st.pyplot(fig)
-                    plt.close(fig)
-                    st.markdown("</div>", unsafe_allow_html=True)
-
-                with c2:
-                    st.markdown("<div class='panel'><div class='panel-title'>Penjelasan kelas</div>",
-                                unsafe_allow_html=True)
-                    st.markdown(PENJELASAN[label])
-                    st.caption("Kelas dipilih berdasarkan probabilitas tertinggi dari softmax output model.")
-                    st.markdown("</div>", unsafe_allow_html=True)
-
-                if pakai_shap:
-                    with st.spinner("Menghitung SHAP..."):
-                        sv = hitung_shap(bersih, tokenizer, model, max_evals, KLS)
-                        kata = list(sv.data)
-                        nilai = sv.values[:, idx]
-
-                    st.markdown(
-                        f"<div class='panel'><div class='panel-title'>"
-                        f"Kata yang mempengaruhi prediksi «{label}»</div>",
-                        unsafe_allow_html=True
-                    )
-                    st.markdown(
-                        "🟥 **merah** = mendorong ke kelas ini · 🟦 **biru** = menjauhkan dari kelas ini. "
-                        "Arahkan kursor ke kata untuk melihat nilainya."
-                    )
-                    st.markdown(sorot_html(kata, nilai), unsafe_allow_html=True)
-
-                    tabel = pd.DataFrame({"Kata": kata, "Kontribusi SHAP": nilai})
-                    tabel = tabel[tabel["Kata"].str.strip() != ""]
-                    tabel = tabel.reindex(
-                        tabel["Kontribusi SHAP"].abs().sort_values(ascending=False).index
+                    st.markdown(sorot_html(tokens, values), unsafe_allow_html=True)
+                    shap_table = pd.DataFrame({"Kata": tokens, "Kontribusi SHAP": values})
+                    shap_table = shap_table[shap_table["Kata"].str.strip() != ""]
+                    shap_table = shap_table.reindex(
+                        shap_table["Kontribusi SHAP"].abs().sort_values(ascending=False).index
                     ).head(10)
-
-                    fig2, ax2 = plt.subplots(figsize=(6, 0.4 * len(tabel) + 1))
-                    ax2.barh(
-                        tabel["Kata"][::-1],
-                        tabel["Kontribusi SHAP"][::-1],
-                        color=["#c62828" if v > 0 else "#1565c0"
-                               for v in tabel["Kontribusi SHAP"][::-1]]
-                    )
-                    ax2.axvline(0, color="#444", lw=0.8)
-                    ax2.set_xlabel(f"Kontribusi terhadap probabilitas «{label}»", fontsize=9)
-                    ax2.spines["top"].set_visible(False)
-                    ax2.spines["right"].set_visible(False)
-                    ax2.tick_params(labelsize=9)
-                    st.pyplot(fig2)
-                    plt.close(fig2)
-
+                    if not shap_table.empty:
+                        fig, ax = plt.subplots(figsize=(7, max(2.5, .38 * len(shap_table) + 1)))
+                        bar_colors = [
+                            "#16845b" if value > 0 else "#d0444b"
+                            for value in shap_table["Kontribusi SHAP"][::-1]
+                        ]
+                        ax.barh(
+                            shap_table["Kata"][::-1],
+                            shap_table["Kontribusi SHAP"][::-1],
+                            color=bar_colors,
+                        )
+                        ax.axvline(0, color="#718096", linewidth=.8)
+                        ax.set_xlabel(f"Kontribusi terhadap probabilitas {label}")
+                        ax.spines[["top", "right"]].set_visible(False)
+                        fig.tight_layout()
+                        tutup_fig(fig)
+                    panel_close()
                     st.caption(
-                        "SHAP di sini bekerja per kata (komentar dipecah menurut kata, target tetap "
-                        "dipasangkan). Nilai bersifat aditif: jumlah kontribusi = selisih probabilitas "
-                        "dari nilai dasar."
+                        "SHAP menjelaskan kontribusi token pada prediksi kelas terpilih. "
+                        "Penjelasan ini membantu interpretasi model dan bukan bukti sebab-akibat."
                     )
-                    st.markdown("</div>", unsafe_allow_html=True)
-
-    with tab2:
-        st.markdown("<div class='panel'>", unsafe_allow_html=True)
-        st.write("Unggah file CSV berisi komentar. Hasil prediksi bisa diunduh.")
-        berkas = st.file_uploader("File CSV", type=["csv"])
-        if berkas is not None:
-            try:
-                df = pd.read_csv(berkas, dtype=str, sep=None, engine="python", encoding="utf-8-sig")
-            except Exception:
-                berkas.seek(0)
-                df = pd.read_csv(berkas, dtype=str, sep=None, engine="python", encoding="latin-1")
-
-            if df.empty or len(df.columns) == 0:
-                st.error("CSV tidak berisi data atau kolom yang dapat dibaca.")
-                st.stop()
-
-            kolom = st.selectbox("Kolom yang berisi komentar", list(df.columns))
-            st.dataframe(df.head(5), width="stretch")
-            batas = st.number_input(
-                "Maksimum baris diproses",
-                min_value=1,
-                max_value=max(1, len(df)),
-                value=min(len(df), 500),
-                step=1,
+            st.download_button(
+                "Unduh hasil analisis (JSON)",
+                pd.Series(
+                    {
+                        "komentar": result["raw"],
+                        "teks_bersih": result["cleaned"],
+                        "prediksi_stance": result["label"],
+                        **{f"prob_{class_order[i]}": float(probability[i]) for i in range(3)},
+                    }
+                ).to_json(force_ascii=False, indent=2).encode("utf-8"),
+                "hasil_analisis_stance.json",
+                "application/json",
+                key="download_single_result",
             )
 
-            if st.button("Prediksi semua", type="primary"):
-                sub = df.head(int(batas)).copy()
-                sub["teks_bersih"] = sub[kolom].apply(bersihkan_teks)
-                ada = sub["teks_bersih"].apply(lambda t: any(c.isalpha() for c in t))
-                sub["prediksi_stance"] = ""
-                for k in KLS:
-                    sub[f"prob_{k}"] = np.nan
+    with csv_tab:
+        panel_open("Prediksi batch dari CSV", "Unggah CSV dan pilih kolom yang berisi komentar YouTube.")
+        uploaded_csv = st.file_uploader("Pilih file CSV", type=["csv"], key="batch_csv_upload")
+        if uploaded_csv is not None:
+            try:
+                uploaded_csv.seek(0)
+                batch_df = pd.read_csv(uploaded_csv, dtype=str, sep=None, engine="python", encoding="utf-8-sig")
+            except Exception:
+                uploaded_csv.seek(0)
+                try:
+                    batch_df = pd.read_csv(uploaded_csv, dtype=str, sep=None, engine="python", encoding="latin-1")
+                except Exception as error:
+                    st.error(f"CSV gagal dibaca: {error}")
+                    batch_df = pd.DataFrame()
 
-                progres = st.progress(0.0)
-                idx_ada = sub.index[ada]
-                for i in range(0, len(idx_ada), 64):
-                    bagian = idx_ada[i:i + 64]
-                    p = prediksi_probabilitas(
-                        sub.loc[bagian, "teks_bersih"].tolist(), tokenizer, model
-                    )
-                    sub.loc[bagian, [f"prob_{k}" for k in KLS]] = p
-                    sub.loc[bagian, "prediksi_stance"] = [KLS[j] for j in p.argmax(1)]
-                    progres.progress(min((i + 64) / max(len(idx_ada), 1), 1.0))
-                progres.empty()
-
-                sub.loc[~ada, "prediksi_stance"] = "(kosong)"
-                st.success(
-                    f"Selesai: {int(ada.sum())} komentar diprediksi, "
-                    f"{int((~ada).sum())} dilewati (kosong)."
+            if batch_df.empty or len(batch_df.columns) == 0:
+                st.warning("CSV kosong atau tidak memiliki kolom yang dapat dibaca.")
+            else:
+                selected_column = st.selectbox("Kolom komentar", batch_df.columns.tolist(), key="batch_text_column")
+                st.caption(f"{len(batch_df):,} baris ditemukan. Pratinjau lima baris pertama.")
+                st.dataframe(batch_df.head(5), use_container_width=True)
+                limit = st.number_input(
+                    "Maksimum baris yang diproses",
+                    min_value=1,
+                    max_value=max(1, len(batch_df)),
+                    value=min(len(batch_df), 500),
+                    step=1,
                 )
+                if st.button("Prediksi seluruh komentar", type="primary", key="run_batch_prediction"):
+                    output = batch_df.head(int(limit)).copy()
+                    output["teks_bersih"] = output[selected_column].apply(bersihkan_teks)
+                    valid_mask = output["teks_bersih"].apply(lambda text: any(ch.isalpha() for ch in text))
+                    output["prediksi_stance"] = ""
+                    for label_name in class_order:
+                        output[f"prob_{label_name}"] = np.nan
 
-                dist = sub["prediksi_stance"].value_counts()
-                baris = st.columns(4)
-                total_valid = int(ada.sum())
-                for i, k in enumerate(["Pro", "Kontra", "Netral"]):
-                    jml = int(dist.get(k, 0))
-                    persen = (jml / total_valid * 100) if total_valid else 0
-                    with baris[i]:
-                        st.markdown(
-                            kartu(f"Prediksi {k}", f"{jml:,}", f"{persen:.1f}%", WARNA[k]),
-                            unsafe_allow_html=True
-                        )
-                with baris[3]:
+                    valid_indices = output.index[valid_mask].tolist()
+                    progress = st.progress(0.0, text="Menyiapkan prediksi...")
+                    if valid_indices:
+                        for start in range(0, len(valid_indices), 64):
+                            indices = valid_indices[start:start + 64]
+                            probs = prediksi_probabilitas(
+                                output.loc[indices, "teks_bersih"].tolist(),
+                                tokenizer,
+                                model,
+                                ukuran_batch=16,
+                            )
+                            output.loc[indices, [f"prob_{name}" for name in class_order]] = probs
+                            output.loc[indices, "prediksi_stance"] = [
+                                class_order[int(idx)] for idx in probs.argmax(axis=1)
+                            ]
+                            progress.progress(
+                                min((start + len(indices)) / len(valid_indices), 1.0),
+                                text=f"Memproses {min(start + len(indices), len(valid_indices)):,}/{len(valid_indices):,} komentar",
+                            )
+                    output.loc[~valid_mask, "prediksi_stance"] = "(kosong)"
+                    progress.empty()
+                    st.session_state.hasil_prediksi_csv = output
+                    st.success(
+                        f"Selesai: {int(valid_mask.sum()):,} komentar diprediksi dan "
+                        f"{int((~valid_mask).sum()):,} komentar kosong dilewati."
+                    )
+
+        batch_result = st.session_state.hasil_prediksi_csv
+        if batch_result is not None:
+            st.markdown("---")
+            st.markdown("### Ringkasan prediksi batch")
+            valid_results = batch_result[batch_result["prediksi_stance"].isin(DISPLAY_ORDER)]
+            distribution = valid_results["prediksi_stance"].value_counts()
+            metric_cols = st.columns(4)
+            for col, label_name in zip(metric_cols[:3], DISPLAY_ORDER):
+                count = int(distribution.get(label_name, 0))
+                pct = count / max(len(valid_results), 1) * 100
+                with col:
                     st.markdown(
-                        kartu("Kosong", f"{int((~ada).sum()):,}", "dilewati", WARNA_KARTU["oranye"]),
-                        unsafe_allow_html=True
+                        render_stat(f"Prediksi {label_name}", f"{count:,}", f"{pct:.1f}% dari komentar valid", LABEL_COLORS[label_name]),
+                        unsafe_allow_html=True,
                     )
-
-                st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
-                st.bar_chart(dist)
-                st.dataframe(sub, width="stretch")
-                st.download_button(
-                    "Unduh hasil (CSV)",
-                    sub.to_csv(index=False).encode("utf-8-sig"),
-                    "hasil_prediksi_stance.csv", "text/csv"
+            with metric_cols[3]:
+                empty_count = int((batch_result["prediksi_stance"] == "(kosong)").sum())
+                st.markdown(
+                    render_stat("Komentar kosong", f"{empty_count:,}", "Tidak diprediksi", "#a0a9b5"),
+                    unsafe_allow_html=True,
                 )
-        st.markdown("</div>", unsafe_allow_html=True)
+            panel_open("Distribusi hasil prediksi")
+            chart_series = distribution.reindex(DISPLAY_ORDER, fill_value=0)
+            fig = grafik_batang(chart_series, "Jumlah prediksi per kelas")
+            tutup_fig(fig)
+            panel_close()
+            panel_open("Tabel hasil prediksi")
+            st.dataframe(batch_result, use_container_width=True, height=390)
+            st.download_button(
+                "Unduh hasil prediksi CSV",
+                batch_result.to_csv(index=False).encode("utf-8-sig"),
+                "hasil_prediksi_stance.csv",
+                "text/csv",
+                key="download_batch_result",
+            )
+            panel_close()
+
+st.markdown(
+    """
+    <div style="padding:18px 0 4px;border-top:1px solid #e5eaf1;margin-top:24px;
+                color:#8a96a6;font-size:.7rem;text-align:center">
+      STANCE ANALYTICS · mBERT · PEMANFAATAN AI DALAM PEMBELAJARAN
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
