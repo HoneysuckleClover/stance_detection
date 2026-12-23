@@ -21,8 +21,6 @@ TARGET = "Pemanfaatan Artificial Intelligence dalam Pembelajaran"
 KELAS = ["Pro", "Kontra", "Netral"]
 MAKS_PANJANG = 128
 
-# Jika dijalankan lokal dan folder model_mbert_stance ada, pakai lokal.
-# Jika tidak ada (misal di Streamlit Cloud), unduh dari Hugging Face Hub.
 FOLDER_LOKAL = Path(__file__).parent / "model_mbert_stance"
 REPO_HF = "kyyaa/stance-mbert-model"
 ADA_BOBOT = (FOLDER_LOKAL / "model.safetensors").exists() or (FOLDER_LOKAL / "pytorch_model.bin").exists()
@@ -50,10 +48,12 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# ---------------------------- CSS ----------------------------
+# ---------------------------- CSS Responsif ----------------------------
 st.markdown("""
 <style>
+    /* Sembunyikan header Streamlit */
     header[data-testid="stHeader"] { display: none !important; }
+
     .block-container {
         padding-top: 1.2rem !important;
         padding-bottom: 2rem !important;
@@ -64,33 +64,36 @@ st.markdown("""
     }
     .stApp { background: #eef1f6; }
 
+    /* Header utama */
     .dash-header {
         background: linear-gradient(90deg, #0b3b8c 0%, #1456b8 100%);
-        border-radius: 10px;
-        padding: 16px 24px;
-        margin-bottom: 16px;
+        border-radius: 12px;
+        padding: 16px 22px;
+        margin-bottom: 14px;
         color: #ffffff;
     }
     .dash-header h1 {
-        font-size: 1.3rem !important;
+        font-size: 1.25rem !important;
         font-weight: 700 !important;
         color: #ffffff !important;
         margin: 0 !important;
         padding: 0 !important;
         border: none !important;
+        line-height: 1.3;
     }
-    .dash-header .sub { font-size: 0.8rem; color: #b6cdf5; margin-top: 4px; }
+    .dash-header .sub { font-size: 0.8rem; color: #c7dbfa; margin-top: 4px; }
 
+    /* Sidebar desktop */
     section[data-testid="stSidebar"] {
         background: #0f172a !important;
         border-right: none !important;
-        min-width: 260px !important;
-        max-width: 260px !important;
+        min-width: 250px !important;
+        max-width: 250px !important;
     }
     section[data-testid="stSidebar"] * { color: #e2e8f0; }
     section[data-testid="stSidebar"] h3 {
         color: #ffffff !important;
-        font-size: 0.8rem !important;
+        font-size: 0.75rem !important;
         text-transform: uppercase;
         letter-spacing: 1px;
         margin-bottom: 10px !important;
@@ -100,7 +103,7 @@ st.markdown("""
         background: #1e293b;
         border: 1px solid #334155;
         border-radius: 8px;
-        padding: 10px 12px;
+        padding: 9px 12px;
         margin-bottom: 4px;
         cursor: pointer;
         transition: all 0.15s;
@@ -110,7 +113,7 @@ st.markdown("""
         background: #293548;
     }
     section[data-testid="stSidebar"] .stRadio label p {
-        font-size: 0.85rem !important;
+        font-size: 0.84rem !important;
         font-weight: 500;
     }
     section[data-testid="stSidebar"] details {
@@ -118,72 +121,72 @@ st.markdown("""
         border: 1px solid #334155;
         border-radius: 8px;
     }
-    section[data-testid="stSidebar"] .stTextInput input {
-        background: #1e293b !important;
-        color: #ffffff !important;
-        border: 1px solid #334155 !important;
-    }
 
+    /* Kartu statistik */
     div[data-testid="column"] {
-        padding-left: 8px !important;
-        padding-right: 8px !important;
+        padding-left: 6px !important;
+        padding-right: 6px !important;
     }
-
     .stat-card {
         border-radius: 12px;
-        padding: 16px 18px;
+        padding: 14px 16px;
         color: #ffffff;
         height: 100%;
-        min-height: 96px;
+        min-height: 86px;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
         margin-bottom: 4px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
     }
     .stat-card .label {
-        font-size: 0.74rem;
+        font-size: 0.7rem;
         font-weight: 600;
-        opacity: 0.88;
+        opacity: 0.9;
         letter-spacing: 0.3px;
     }
     .stat-card .value {
-        font-size: 1.6rem;
+        font-size: 1.45rem;
         font-weight: 800;
         line-height: 1.15;
-        margin: 4px 0;
+        margin: 3px 0;
     }
     .stat-card .sub {
-        font-size: 0.7rem;
+        font-size: 0.66rem;
         opacity: 0.8;
     }
 
+    /* Panel */
     .panel {
         background: #ffffff;
         border-radius: 10px;
-        padding: 16px 18px;
+        padding: 14px 16px;
         border: 1px solid #dfe5ee;
-        margin-bottom: 14px;
+        margin-bottom: 12px;
     }
     .panel .panel-title {
-        font-size: 0.85rem;
+        font-size: 0.82rem;
         font-weight: 700;
         color: #1e293b;
-        margin-bottom: 10px;
+        margin-bottom: 8px;
     }
 
+    /* Tab */
     .stTabs [data-baseweb="tab-list"] {
         gap: 4px;
         background: transparent;
         border-bottom: 2px solid #dfe5ee;
-        margin-bottom: 12px;
+        margin-bottom: 10px;
+        overflow-x: auto;
     }
     .stTabs [data-baseweb="tab"] {
-        padding: 10px 18px;
-        font-size: 0.86rem;
+        padding: 8px 14px;
+        font-size: 0.82rem;
         font-weight: 600;
         color: #64748b;
         background: transparent;
         border-radius: 8px 8px 0 0;
+        white-space: nowrap;
     }
     .stTabs [data-baseweb="tab"]:hover { color: #1e293b; background: #f1f5f9; }
     .stTabs [aria-selected="true"] {
@@ -192,12 +195,13 @@ st.markdown("""
         border-bottom: 2px solid #1456b8 !important;
     }
 
+    /* Tombol */
     .stButton > button[kind="primary"] {
         background: #1456b8;
         border: none;
         border-radius: 8px;
         font-weight: 600;
-        padding: 8px 22px;
+        padding: 8px 20px;
     }
     .stButton > button[kind="primary"]:hover { background: #0b3b8c; }
 
@@ -209,9 +213,43 @@ st.markdown("""
 
     .stCaption, div[data-testid="stCaptionContainer"] {
         color: #7c8798 !important;
-        font-size: 0.78rem !important;
+        font-size: 0.76rem !important;
     }
-    div[data-testid="stAlert"] { border-radius: 8px; font-size: 0.85rem; }
+    div[data-testid="stAlert"] { border-radius: 8px; font-size: 0.84rem; }
+
+    /* Navigasi mobile di atas konten (hanya tampil di layar kecil) */
+    .nav-mobile-wrap { display: none; }
+
+    @media (max-width: 768px) {
+        .block-container {
+            padding-left: 0.8rem !important;
+            padding-right: 0.8rem !important;
+            padding-top: 0.8rem !important;
+        }
+        .dash-header {
+            padding: 12px 14px;
+            border-radius: 10px;
+        }
+        .dash-header h1 { font-size: 1.02rem !important; }
+        .dash-header .sub { font-size: 0.7rem; }
+
+        /* Sembunyikan sidebar sama sekali di HP agar tidak makan tempat */
+        section[data-testid="stSidebar"] {
+            display: none !important;
+        }
+        /* Tampilkan navigasi mobile */
+        .nav-mobile-wrap {
+            display: block;
+            margin-bottom: 10px;
+        }
+        .stat-card { min-height: 76px; padding: 12px 13px; }
+        .stat-card .value { font-size: 1.25rem; }
+        .panel { padding: 12px; }
+        .stTabs [data-baseweb="tab"] {
+            padding: 7px 10px;
+            font-size: 0.76rem;
+        }
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -244,7 +282,6 @@ def bersihkan_teks(teks):
 
 @st.cache_resource(show_spinner="Memuat model mBERT...")
 def muat_model(folder: str):
-    # Jika folder berupa nama repo HF (tidak ada di disk), unduh ke cache lokal
     if not Path(folder).exists():
         folder = snapshot_download(repo_id=folder, max_workers=1)
     tokenizer = AutoTokenizer.from_pretrained(folder)
@@ -338,13 +375,25 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# ---------------------------- Sidebar ----------------------------
+# ---------------------------- Navigasi Mobile (khusus layar kecil) ----------------------------
+st.markdown("<div class='nav-mobile-wrap'>", unsafe_allow_html=True)
+halaman_mobile = st.radio(
+    "Pilih halaman",
+    ["1. Hasil dari data saya", "2. Uji data baru"],
+    horizontal=True,
+    label_visibility="collapsed",
+    key="nav_mobile",
+)
+st.markdown("</div>", unsafe_allow_html=True)
+
+# ---------------------------- Sidebar (desktop) ----------------------------
 with st.sidebar:
     st.markdown("### Navigasi")
-    halaman = st.radio(
+    halaman_sidebar = st.radio(
         "Pilih halaman",
         ["1. Hasil dari data saya", "2. Uji data baru"],
-        label_visibility="collapsed"
+        label_visibility="collapsed",
+        key="nav_sidebar",
     )
     st.markdown("---")
     st.markdown("### Cara membaca hasil")
@@ -354,6 +403,16 @@ with st.sidebar:
         "- **Netral** — tidak bersikap atau tidak membahas target"
     )
     st.caption("Ini deteksi stance, bukan analisis sentimen.")
+
+# Pakai pilihan mobile kalau ada perubahan, kalau tidak pakai sidebar
+halaman = halaman_mobile if "nav_mobile" in st.session_state and st.session_state.get("_pilih_mobile") else halaman_sidebar
+# Simpan sinkronisasi sederhana:
+if halaman_mobile != st.session_state.get("_last_nav"):
+    halaman = halaman_mobile
+    st.session_state["_last_nav"] = halaman_mobile
+else:
+    halaman = halaman_sidebar
+    st.session_state["_last_nav"] = halaman_sidebar
 
 # =====================================================================
 # HALAMAN 1: HASIL DARI DATA SAYA
@@ -406,8 +465,7 @@ if halaman.startswith("1"):
     st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
 
     t_dist, t_komentar, t_split, t_model, t_uji, t_shap = st.tabs(
-        ["Distribusi label", "Telusuri komentar", "Pembagian data",
-         "Pelatihan", "Evaluasi data uji", "SHAP"]
+        ["Distribusi", "Telusuri", "Pembagian", "Pelatihan", "Evaluasi", "SHAP"]
     )
 
     with t_dist:
@@ -443,8 +501,7 @@ if halaman.startswith("1"):
             st.dataframe(ct, width="stretch")
             cocok = (sm["label_otomatis"] == sm["label_manual"]).mean() * 100
             st.caption(
-                f"Kesesuaian label otomatis dengan label manual: {cocok:.1f}% dari {len(sm):,} komentar. "
-                "Label otomatis adalah label lemah (weak label), jadi tidak dipakai sebagai acuan evaluasi."
+                f"Kesesuaian label otomatis dengan label manual: {cocok:.1f}% dari {len(sm):,} komentar."
             )
             st.markdown("</div>", unsafe_allow_html=True)
 
@@ -485,10 +542,6 @@ if halaman.startswith("1"):
             tabel["Total"] = tabel.sum(axis=1)
             tabel.index = [nama_bagian.get(i, i) for i in tabel.index]
             st.dataframe(tabel, width="stretch")
-            st.caption(
-                "Data uji independen hanya berasal dari label manual dan tidak dipakai untuk pelatihan "
-                "maupun pemilihan model."
-            )
         st.markdown("</div>", unsafe_allow_html=True)
 
     with t_model:
@@ -516,7 +569,6 @@ if halaman.startswith("1"):
                     st.markdown("</div>", unsafe_allow_html=True)
             st.markdown("<div class='panel'>", unsafe_allow_html=True)
             st.dataframe(rw, width="stretch")
-            st.caption("Konfigurasi dipilih berdasarkan macro-F1 pada data validasi, bukan data uji.")
             st.markdown("</div>", unsafe_allow_html=True)
 
     with t_uji:
@@ -572,10 +624,6 @@ if halaman.startswith("1"):
                 plt.close(fig)
                 st.markdown("</div>", unsafe_allow_html=True)
 
-            st.caption(
-                "Akurasi bisa tampak tinggi karena kelas Netral mendominasi. "
-                "Macro-F1 dan metrik per kelas lebih jujur menilai kemampuan mendeteksi Pro dan Kontra."
-            )
             st.markdown("<div class='panel'><div class='panel-title'>Contoh prediksi</div>",
                         unsafe_allow_html=True)
             salah = st.checkbox("Tampilkan hanya yang salah prediksi", value=True)
@@ -607,10 +655,6 @@ if halaman.startswith("1"):
             ax.tick_params(labelsize=9)
             st.pyplot(fig)
             plt.close(fig)
-            st.caption(
-                "Kata di atas paling kuat mendorong model memprediksi kelas terpilih. "
-                "Jika kata-kata ini mirip kamus pelabelan, model sebagian besar mengandalkan kata kunci."
-            )
             st.markdown("</div>", unsafe_allow_html=True)
 
 # =====================================================================
@@ -623,8 +667,6 @@ else:
         "Model dilatih dengan label otomatis (weak label) dan label manual. "
         "Hasil adalah dugaan model, bukan kebenaran mutlak."
     )
-    # Tidak mengecek Path(folder).exists() di sini, karena folder bisa berupa
-    # repo id Hugging Face (misal "kyyaa/stance-mbert-model") yang diunduh saat runtime.
     try:
         tokenizer, model, KLS = muat_model(folder)
     except Exception as e:
